@@ -896,12 +896,23 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
     lineWordFootnoteTargets = moveListPrefixToVector(wordFootnoteTargets, lineWordCount);
   }
 
+  // "id\x1Fword" for each id starting on the line, space-separated (see TextBlock::setAnchors()).
   std::string lineAnchors;
   if (hasAnchors_) {
-    for (std::string& ids : moveListPrefixToVector(wordAnchors, lineWordCount)) {
-      if (ids.empty()) continue;
-      if (!lineAnchors.empty()) lineAnchors.push_back(' ');
-      lineAnchors += ids;
+    const std::vector<std::string> lineIds = moveListPrefixToVector(wordAnchors, lineWordCount);
+    for (size_t word = 0; word < lineIds.size(); ++word) {
+      const std::string& ids = lineIds[word];
+      for (size_t start = 0; start < ids.size();) {
+        size_t end = ids.find(' ', start);
+        if (end == std::string::npos) end = ids.size();
+        if (end > start) {
+          if (!lineAnchors.empty()) lineAnchors.push_back(' ');
+          lineAnchors.append(ids, start, end - start);
+          lineAnchors.push_back('\x1F');
+          lineAnchors += std::to_string(word);
+        }
+        start = end + 1;
+      }
     }
   }
 

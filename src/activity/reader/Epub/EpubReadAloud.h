@@ -10,7 +10,9 @@
  * while it plays, the reader turns to whichever page the current sentence starts on, crossing
  * chapters as the narration does. Turning pages by hand (or jumping through the contents)
  * moves the narration to the first sentence of the new page; a page with no narration
- * (front matter, images) pauses it. Leaving the book stops it.
+ * (front matter, images) pauses it. Leaving the book stops it. The sentence being read is
+ * underlined: the pixels under the underline are saved and put back when it moves, so only a
+ * fast partial refresh is needed, not a page render.
  *
  * Where things come from: ReadAloudIndex (sentences -> audio times, from the book's SMIL files),
  * Section::loadAnchors() (sentences -> pages, recorded while the chapter is laid out) and
@@ -19,7 +21,9 @@
 
 #if INX_HAS_AUDIO_MODULE
 
+#include <Epub/PageWordIndex.h>
 #include <Epub/PsramAllocator.h>
+#include <Epub/Section.h>
 
 #include <cstdint>
 #include <memory>
@@ -63,17 +67,44 @@ class EpubReadAloud {
   std::unique_ptr<ReadAloudIndex> index_;
   bool indexFailed_ = false;
 
-  int pagesSpine_ = -1;                 ///< spine item pagesByHash_ belongs to
+  int pagesSpine_ = -1;                 ///< spine item anchorsByHash_ belongs to
   const void* pagesSection_ = nullptr;  ///< the Section it was loaded for (rebuilt -> reload)
   int pagesPageCount_ = -1;             ///< and its page count (re-laid out -> reload)
+  /** A clip of the loaded spine item and where its sentence starts (page UNKNOWN_PAGE if nowhere). */
+  struct SpineClip {
+    int clip;
+    uint16_t page;
+    uint16_t element;
+    uint16_t word;
+  };
   /**
-   * (sentence id hash, page) sorted by hash, and (clip, page) of that spine item in reading order.
-   * In PSRAM: internal RAM is what the USB headphones' transfers need.
+   * Where each sentence id of the loaded section starts, sorted by hash, and that spine item's
+   * clips in reading order. In PSRAM: internal RAM is what the USB headphones' transfers need.
    */
-  std::vector<std::pair<uint32_t, uint16_t>, EpubPsramAllocator<std::pair<uint32_t, uint16_t>>> pagesByHash_;
-  std::vector<std::pair<int, uint16_t>, EpubPsramAllocator<std::pair<int, uint16_t>>> spineClips_;
-  /** The page of a sentence id hash in the loaded section, -1 if unknown. */
-  int pageOfHash(uint32_t hash) const;
+  std::vector<Section::Anchor, EpubPsramAllocator<Section::Anchor>> anchorsByHash_;
+  std::vector<SpineClip, EpubPsramAllocator<SpineClip>> spineClips_;
+  const Section::Anchor* findAnchor(uint32_t hash) const;
+
+  /** An underline on screen and the pixels it covers, to put back when it moves. */
+  struct Mark {
+    int16_t x;
+    int16_t y;
+    int16_t width;
+    std::vector<uint8_t, EpubPsramAllocator<uint8_t>> saved;  ///< MARK_ROWS packed 1-bit rows
+  };
+  /** Underlines the sentence of `clip` on the page (moving the old underline), if it is there. */
+  void highlight(EpubActivity& act, int clip);
+  /** The underlines for `clip` on the current page, from words_. */
+  std::vector<Mark> marksFor(EpubActivity& act, int clip);
+  /** Forgets the underline (the page was redrawn, or the narration ended: redraw it clean). */
+  void dropMarks(EpubActivity& act, bool redraw);
+
+  std::vector<Mark> marks_;
+  int markClip_ = -1;
+  int markSpine_ = -1;
+  int markPage_ = -1;
+  uint32_t markRender_ = 0;         ///< EpubActivity::pageRenderCount_ the marks were drawn on
+  std::vector<PageWordHit> words_;  ///< the current page's words (built for the first underline)
 
   /** Where the reader was when tick() last looked, to tell the reader's page turns from ours. */
   int seenSpine_ = -1;

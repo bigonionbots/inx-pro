@@ -2149,6 +2149,7 @@ bool EpubActivity::presentPreparedForwardPage() {
 
   const PreparedPage presented = preparedPage_;
   section->currentPage = presented.pageIndex;
+  ++pageRenderCount_;
   const HalDisplay::RefreshMode turnRefresh =
       lastPageHadHighQualityImage
           ? ((FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_MURPHY_M4) ? HalDisplay::FULL_REFRESH
@@ -2309,6 +2310,7 @@ bool EpubActivity::pageTurn(bool forward) {
  */
 void EpubActivity::renderScreen(const bool clearFramebuffer) {
   invalidatePreparedPage();
+  ++pageRenderCount_;
   if (!epub) return;
 
   int totalSpine = epub->getSpineItemsCount();

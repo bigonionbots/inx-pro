@@ -54,7 +54,10 @@ class TextBlock final : public Block {
     std::vector<uint16_t> wordImageW;
     std::vector<uint16_t> wordImageH;
     std::vector<std::string> wordFootnoteTargets;
-    /** Element ids starting on this line (space-separated), while a read-aloud book is laid out. Not serialized. */
+    /**
+     * Element ids starting on this line while a read-aloud book is laid out, each with the index of
+     * its word in the line ("id\x1Fword", space-separated). Not serialized.
+     */
     std::string anchors;
   };
 

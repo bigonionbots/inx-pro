@@ -204,8 +204,9 @@ In the EPUB reader, the **Read Aloud** action (assign it to a button or double t
 actions popup always lists it first for such books) plays the narration from the first sentence on
 the page. While it plays, the reader turns to the page each sentence starts on, across chapters.
 Turning pages by hand, or jumping through the contents, moves the narration to the first sentence
-of the new page. A page with no narration pauses it, and leaving the book stops it. The output is
-whatever the audiobook player uses: USB headphones or the module.
+of the new page. A page with no narration pauses it, and leaving the book stops it. The sentence
+being read is underlined. The output is whatever the audiobook player uses: USB headphones or the
+module.
 
 - **Audio:** read in place from the EPUB through `AudioFile::openSdRange()`, so it must be stored
   uncompressed in the zip (Storyteller does this). AAC in MP4 and MP3 work, the same as audiobooks.
@@ -213,11 +214,14 @@ whatever the audiobook player uses: USB headphones or the module.
 - **Timeline:** `ReadAloudIndex` parses every SMIL file once and caches one table of clips in
   `readaloud.bin` in the book's cache folder. Each clip is (sentence id hash, track, start, spine
   item). A 19,000-sentence novel takes about 220 KB of PSRAM.
-- **Pages:** while a chapter of such a book is laid out, the parser records which page each element
-  id's first word lands on, and `Section` writes that to `sections/<n>.anc` next to the section
-  file. Sections cached before that are rebuilt once.
-- **Not yet:** highlighting the sentence being read. A sentence that runs onto the next page is
-  followed from the page it starts on.
+- **Pages:** while a chapter of such a book is laid out, the parser records where each element
+  id's first word lands (page, line element, word), and `Section` writes that to
+  `sections/<n>.anc` next to the section file. Sections cached without it are rebuilt once.
+- **Underline:** a sentence runs from its first word to the next sentence's. `EpubReadAloud` saves
+  the pixels under each line of the underline and puts them back when it moves, so each sentence
+  costs a fast partial refresh, not a page render. The reader's prepared next page is dropped
+  when it draws.
+- **Not yet:** a sentence that runs onto the next page is followed from the page it starts on.
 
 ## Audiobookshelf
 

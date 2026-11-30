@@ -112,6 +112,8 @@ class EpubActivity final : public ActivityWithSubactivity {
   int cachedSpineIndex = 0;
   int cachedChapterTotalPageCount = 0;
   bool updateRequired = false;
+  /** Counts page renders (and prepared pages shown), so overlays drawn on a page know it was redrawn. */
+  uint32_t pageRenderCount_ = 0;
   int loadingProgress = 0;
   unsigned long lastAutoPageTurnTime = 0;
   const std::function<void()> onGoBack;

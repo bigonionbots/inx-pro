@@ -2684,12 +2684,17 @@ void ChapterHtmlSlimParser::addLineToPage(TextBlock&& line) {
   if (!currentPage) currentPage.reset(new Page());
 
   if (collectAnchors_) {
-    // The page being filled is the one after those completed so far.
-    std::string ids = line.takeAnchors();
+    // The page being filled is the one after those completed so far; the line becomes its next element.
+    const std::string ids = line.takeAnchors();
+    const auto element = static_cast<uint16_t>(currentPage->elements.size());
     for (size_t start = 0; start < ids.size();) {
       size_t end = ids.find(' ', start);
       if (end == std::string::npos) end = ids.size();
-      if (end > start) anchors_.emplace_back(ids.substr(start, end - start), completedPages_);
+      const size_t mark = ids.find('\x1F', start);
+      if (mark != std::string::npos && mark < end && mark > start) {
+        const auto word = static_cast<uint16_t>(std::strtoul(ids.c_str() + mark + 1, nullptr, 10));
+        anchors_.push_back(Anchor{ids.substr(start, mark - start), completedPages_, element, word});
+      }
       start = end + 1;
     }
   }

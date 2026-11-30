@@ -35,7 +35,8 @@ constexpr uint32_t HEADER_SIZE = sizeof(uint8_t) + sizeof(int) + sizeof(float) +
                                  sizeof(uint8_t) + sizeof(uint16_t) + sizeof(uint16_t) + sizeof(bool) + sizeof(bool) +
                                  sizeof(bool) + sizeof(uint32_t) + sizeof(uint16_t) + sizeof(uint32_t);
 constexpr uint16_t MAX_CACHED_PAGE_OFFSETS = 2048;
-constexpr uint32_t ANCHORS_MAGIC = 0x31434e41;  // "ANC1"
+constexpr uint32_t ANCHORS_MAGIC = 0x32434e41;  // "ANC2": page, element and word
+constexpr uint32_t ANCHOR_RECORD_BYTES = 10;
 
 std::string anchorsPath(const std::string& cachePath, const int spineIndex) {
   return cachePath + "/sections/" + std::to_string(spineIndex) + ".anc";
@@ -158,9 +159,17 @@ bool Section::loadSectionFile(const int fontId, const float lineCompression, con
 
 #if INX_HAS_AUDIO_MODULE
   // A read-aloud book's sections also record where each sentence is: rebuild one laid out without.
-  if (epub && epub->hasMediaOverlays() && !SdMan.exists(anchorsPath(epub->getCachePath(), spineIndex).c_str())) {
-    clearCache();
-    return false;
+  if (epub && epub->hasMediaOverlays()) {
+    FsFile anchors;
+    uint32_t magic = 0;
+    if (SdMan.openFileForRead("SCT", anchorsPath(epub->getCachePath(), spineIndex), anchors)) {
+      serialization::readPod(anchors, magic);
+      anchors.close();
+    }
+    if (magic != ANCHORS_MAGIC) {
+      clearCache();
+      return false;
+    }
   }
 #endif
 
@@ -507,8 +516,10 @@ bool Section::createSectionFile(const int fontId, const int headerFontId, const 
       serialization::writePod(anchors, ANCHORS_MAGIC);
       serialization::writePod(anchors, static_cast<uint32_t>(entries.size()));
       for (const auto& entry : entries) {
-        serialization::writePod(anchors, anchorHash(entry.first.data(), entry.first.size()));
-        serialization::writePod(anchors, entry.second);
+        serialization::writePod(anchors, anchorHash(entry.id.data(), entry.id.size()));
+        serialization::writePod(anchors, entry.page);
+        serialization::writePod(anchors, entry.element);
+        serialization::writePod(anchors, entry.word);
       }
       anchors.close();
     }
@@ -591,8 +602,7 @@ bool Section::preloadPage(const int pageIndex) { return loadPage(pageIndex) != n
  *
  * @return true if file was successfully removed or didn't exist, false on error
  */
-bool Section::loadAnchors(const std::string& cachePath, const int spineIndex,
-                          std::vector<std::pair<uint32_t, uint16_t>>& out) {
+bool Section::loadAnchors(const std::string& cachePath, const int spineIndex, std::vector<Anchor>& out) {
   out.clear();
   FsFile in;
   if (!SdMan.openFileForRead("SCT", anchorsPath(cachePath, spineIndex), in)) return false;
@@ -600,17 +610,18 @@ bool Section::loadAnchors(const std::string& cachePath, const int spineIndex,
   uint32_t count = 0;
   serialization::readPod(in, magic);
   serialization::readPod(in, count);
-  if (magic != ANCHORS_MAGIC || count > in.fileSize() / 6) {
+  if (magic != ANCHORS_MAGIC || count > in.fileSize() / ANCHOR_RECORD_BYTES) {
     in.close();
     return false;
   }
   out.reserve(count);
   for (uint32_t i = 0; i < count; ++i) {
-    uint32_t hash = 0;
-    uint16_t page = 0;
-    serialization::readPod(in, hash);
-    serialization::readPod(in, page);
-    out.emplace_back(hash, page);
+    Anchor anchor{};
+    serialization::readPod(in, anchor.hash);
+    serialization::readPod(in, anchor.page);
+    serialization::readPod(in, anchor.element);
+    serialization::readPod(in, anchor.word);
+    out.push_back(anchor);
   }
   in.close();
   return true;
