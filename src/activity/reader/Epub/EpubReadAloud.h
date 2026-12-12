@@ -124,8 +124,32 @@ class EpubReadAloud {
     int16_t height;
     uint32_t widthBefore;  ///< total width of the words before it in the sentence
   };
-  /** Builds sentence_ for `clip` (pages from the section's cache). */
+  /** Builds sentence_ for `clip` (page words from pageWords()). */
   void buildSentence(EpubActivity& act, int clip);
+
+  /** A word of a laid-out page: where it starts in the page's elements, and where it is drawn. */
+  struct PageWord {
+    uint16_t element;
+    uint16_t word;
+    int16_t x;
+    int16_t y;
+    int16_t width;
+    int16_t height;
+  };
+  /**
+   * The words of a page of the loaded section, from the last few pages asked for, else loaded
+   * from the section's cache and indexed. A book timed by the word asks for them several times a
+   * second, so they are not loaded and laid out again for each word. Cleared with the section.
+   */
+  const std::vector<PageWord, EpubPsramAllocator<PageWord>>* pageWords(EpubActivity& act, int page);
+  struct CachedPage {
+    int page = -1;
+    uint32_t lastUse = 0;
+    std::vector<PageWord, EpubPsramAllocator<PageWord>> words;
+  };
+  static constexpr int CACHED_PAGES = 3;
+  CachedPage pageCache_[CACHED_PAGES];
+  uint32_t pageCacheClock_ = 0;
   /** The word of sentence_ being read at msInTrack, -1 if unknown. */
   int wordAt(uint32_t msInTrack) const;
   std::vector<SentenceWord, EpubPsramAllocator<SentenceWord>> sentence_;

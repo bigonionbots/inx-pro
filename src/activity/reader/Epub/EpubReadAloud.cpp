@@ -76,6 +76,10 @@ bool EpubReadAloud::ensurePages(EpubActivity& act) {
   spineClips_.clear();
   sentence_.clear();
   sentenceClip_ = -1;
+  for (CachedPage& cached : pageCache_) {
+    cached.page = -1;
+    cached.words.clear();
+  }
 
   std::vector<Section::Anchor> anchors;
   if (!Section::loadAnchors(act.epub->getCachePath(), spine, anchors)) {
@@ -333,29 +337,50 @@ void EpubReadAloud::buildSentence(EpubActivity& act, const int clip) {
   }
 
   const int lastPage = std::min<int>(end ? end->page : start.page, act.section->pageCount - 1);
-  const ViewportInfo info = act.calculateViewport();
-  const int fontId = act.bookSettings.getReaderFontId();
-  auto before = [](const PageWordHit& w, const SpineClip& s) {
-    return w.elementIndex != s.element ? w.elementIndex < s.element : w.wordIndexInElement < s.word;
+  auto before = [](const PageWord& w, const SpineClip& s) {
+    return w.element != s.element ? w.element < s.element : w.word < s.word;
   };
-  std::vector<PageWordHit> words;
   for (int page = start.page; page <= lastPage; ++page) {
-    const std::unique_ptr<Page> pageObj =
-        Section::loadCachedPage(act.epub->getCachePath(), act.currentSpineIndex, page);
-    if (!pageObj) break;
-    words.clear();
-    buildPageWordIndex(*pageObj, act.renderer, fontId, FontManager::getNextFont(fontId), info.totalMarginLeft,
-                       info.totalMarginTop, words, nullptr, true);
-    for (const PageWordHit& w : words) {
+    const auto* words = pageWords(act, page);
+    if (!words) break;
+    for (const PageWord& w : *words) {
       if (page == start.page && before(w, start)) continue;
       if (end && page == end->page && !before(w, *end)) break;
-      if (w.screenW <= 0) continue;
-      sentence_.push_back(SentenceWord{static_cast<uint16_t>(page), static_cast<int16_t>(w.screenX),
-                                       static_cast<int16_t>(w.screenY), static_cast<int16_t>(w.screenW),
-                                       static_cast<int16_t>(w.screenH), sentenceWidth_});
-      sentenceWidth_ += static_cast<uint32_t>(w.screenW);
+      sentence_.push_back(SentenceWord{static_cast<uint16_t>(page), w.x, w.y, w.width, w.height, sentenceWidth_});
+      sentenceWidth_ += static_cast<uint32_t>(w.width);
     }
   }
+}
+
+const std::vector<EpubReadAloud::PageWord, EpubPsramAllocator<EpubReadAloud::PageWord>>* EpubReadAloud::pageWords(
+    EpubActivity& act, const int page) {
+  ++pageCacheClock_;
+  CachedPage* slot = &pageCache_[0];
+  for (CachedPage& cached : pageCache_) {
+    if (cached.page == page) {
+      cached.lastUse = pageCacheClock_;
+      return &cached.words;
+    }
+    if (cached.page < 0 || cached.lastUse < slot->lastUse) slot = &cached;  // free, else least recently used
+  }
+  const std::unique_ptr<Page> pageObj = Section::loadCachedPage(act.epub->getCachePath(), act.currentSpineIndex, page);
+  if (!pageObj) return nullptr;
+  const ViewportInfo info = act.calculateViewport();
+  const int fontId = act.bookSettings.getReaderFontId();
+  std::vector<PageWordHit> hits;
+  buildPageWordIndex(*pageObj, act.renderer, fontId, FontManager::getNextFont(fontId), info.totalMarginLeft,
+                     info.totalMarginTop, hits, nullptr, true);
+  slot->words.clear();
+  slot->words.reserve(hits.size());
+  for (const PageWordHit& w : hits) {
+    if (w.screenW <= 0) continue;
+    slot->words.push_back(PageWord{static_cast<uint16_t>(w.elementIndex), static_cast<uint16_t>(w.wordIndexInElement),
+                                   static_cast<int16_t>(w.screenX), static_cast<int16_t>(w.screenY),
+                                   static_cast<int16_t>(w.screenW), static_cast<int16_t>(w.screenH)});
+  }
+  slot->page = page;
+  slot->lastUse = pageCacheClock_;
+  return &slot->words;
 }
 
 int EpubReadAloud::wordAt(const uint32_t msInTrack) const {
