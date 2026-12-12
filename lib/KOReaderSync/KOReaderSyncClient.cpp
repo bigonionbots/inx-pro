@@ -18,7 +18,7 @@
 #include "KOReaderCredentialStore.h"
 #include <MD5Builder.h>
 #ifndef SIMULATOR
-#include "mbedtls/sha256.h"
+#include <SHA2Builder.h>
 #endif
 #ifndef SIMULATOR
 #include "esp_http_client.h"
@@ -93,16 +93,12 @@ std::string clippingId(const KOReaderClipping& clipping) {
 #ifdef SIMULATOR
   return md5Hex(seed).substr(0, 16);
 #else
-  unsigned char digest[32] = {};
-  mbedtls_sha256_context context;
-  mbedtls_sha256_init(&context);
-  if (mbedtls_sha256_starts(&context, 0) != 0 ||
-      mbedtls_sha256_update(&context, reinterpret_cast<const unsigned char*>(seed.data()), seed.size()) != 0 ||
-      mbedtls_sha256_finish(&context, digest) != 0) {
-    mbedtls_sha256_free(&context);
-    return "";
-  }
-  mbedtls_sha256_free(&context);
+  uint8_t digest[32] = {};
+  SHA256Builder sha;
+  sha.begin();
+  sha.add(reinterpret_cast<const uint8_t*>(seed.data()), seed.size());
+  sha.calculate();
+  sha.getBytes(digest);
   char id[17] = {};
   for (size_t i = 0; i < 8; ++i) {
     snprintf(id + i * 2, 3, "%02x", digest[i]);
