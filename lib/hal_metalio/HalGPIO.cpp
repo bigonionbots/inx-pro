@@ -9,6 +9,7 @@
 #include <MetalioEInk4PlusBoard.h>
 #include <PowerManager.h>
 #include <Rtc.h>
+#include <Wire.h>
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 #include <esp_system.h>
@@ -16,6 +17,20 @@
 #include <cmath>
 
 namespace {
+/**
+ * The PCF8563, set up once. Rtc::begin() checks the chip is there and writes its CLKOUT
+ * register; running that on every clock read (the status bar and the clock and calendar
+ * widgets read it constantly) doubled the bus traffic, and its presence read is the one
+ * that fails now and then on this shared bus (Rtc retries it). Retried on the next read
+ * until it succeeds.
+ */
+freeink::Rtc* readyRtc() {
+  static freeink::Rtc rtc;
+  static bool begun = false;
+  if (!begun) begun = rtc.begin();
+  return begun ? &rtc : nullptr;
+}
+
 uint8_t weekdayFromCalendarDate(const uint16_t year, const uint8_t month, const uint8_t day) {
   if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) {
     return 0;
@@ -44,6 +59,12 @@ void HalGPIO::begin() {
   BoardConfig::holdPowerRails();
 
   inputMgr.begin();
+  // The shared I2C bus (expander, touch, TPS65185, gauge, charger, RTC, IMU) at 100 kHz, as the
+  // vendor firmware runs it. At the SDK's 400 kHz, transfers failed with a NACK
+  // (ESP_ERR_INVALID_RESPONSE) about every 7 s around screen refreshes; at 100 kHz none did.
+  // The libraries that call Wire.begin() later find the bus started and keep this clock.
+  Wire.setClock(100000);
+  INX_SERIAL.printf("[METALIO] I2C clock %lu Hz\n", static_cast<unsigned long>(Wire.getClock()));
   INX_SERIAL.printf("[METALIO] touch controller ready=%d ranges=x:%u..%u y:%u..%u\n", inputMgr.hasTouch() ? 1 : 0,
                     BoardConfig::ACTIVE.touch.rawMinX, BoardConfig::ACTIVE.touch.rawMaxX,
                     BoardConfig::ACTIVE.touch.rawMinY, BoardConfig::ACTIVE.touch.rawMaxY);
@@ -209,7 +230,10 @@ int HalGPIO::getBatteryPercentage() const {
 }
 
 bool HalGPIO::isCharging() const {
-  if (HWCDC::isPlugged()) return true;
+  // Plugged in counts as charging, so a full battery on the charger still shows it. The
+  // charger's own USB-input bit (CX25601N) sees wall chargers too, unlike HWCDC::isPlugged(),
+  // which only notices a computer's USB console.
+  if (isUsbConnected()) return true;
 
   static const BatteryMonitor battery;
   return battery.isCharging();
@@ -226,12 +250,12 @@ bool HalGPIO::isUsbConnected() const {
 }
 
 bool HalGPIO::readDateTime(DateTime& outDateTime) const {
-  freeink::Rtc rtc;
-  if (!rtc.begin()) {
+  freeink::Rtc* rtc = readyRtc();
+  if (!rtc) {
     return false;
   }
   freeink::Rtc::DateTime dt;
-  if (!rtc.now(dt)) {
+  if (!rtc->now(dt)) {
     return false;
   }
   outDateTime.year = dt.year;
@@ -246,8 +270,8 @@ bool HalGPIO::readDateTime(DateTime& outDateTime) const {
 }
 
 bool HalGPIO::writeDateTime(const DateTime& dateTime) const {
-  freeink::Rtc rtc;
-  if (!rtc.begin()) {
+  freeink::Rtc* rtc = readyRtc();
+  if (!rtc) {
     return false;
   }
   freeink::Rtc::DateTime dt;
@@ -258,7 +282,7 @@ bool HalGPIO::writeDateTime(const DateTime& dateTime) const {
   dt.minute = dateTime.minute;
   dt.second = dateTime.second;
   dt.weekday = static_cast<uint8_t>(dateTime.weekday == 7 ? 0 : dateTime.weekday);
-  return rtc.set(dt);
+  return rtc->set(dt);
 }
 
 bool HalGPIO::syncRtcFromSystemTime() const {
