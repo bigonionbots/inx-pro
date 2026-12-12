@@ -58,6 +58,9 @@ ButtonBounds usbActionButtonBounds(const GfxRenderer& renderer, const char* labe
 
 #if FREEINK_CAP_USB_MSC
 #include <SDCardManager.h>
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <esp32-hal-tinyusb.h>  // tud_disconnect(), tud_connect()
+#endif
 
 #include "system/UsbSessionTrace.h"
 #if INX_HAS_AUDIO_MODULE
@@ -122,6 +125,16 @@ void UsbFileTransferActivity::onEnter() {
     return;
   }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // A clean attach, as the vendor firmware does: UsbMassStorage::begin() switched the USB-C port to
+  // the OTG controller and started it in the same moment, so the host saw the serial device go and
+  // the drive come mid-transition (Windows took ~30 s to mount it, and the link then stalled).
+  // Detach, let the analog switch settle, attach again.
+  tud_disconnect();
+  delay(250);
+  delay(100);
+  tud_connect();
+#endif
   storageDetached = true;
   usbSessionStarted = true;
   storageInUse_ = true;

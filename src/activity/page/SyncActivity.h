@@ -24,6 +24,8 @@ class SyncActivity final : public UiPage {
   void onExit() override;
   void loop() override;
   bool back() override;
+  /** The open sub-screen keeps the device awake (USB File Transfer, while the host has the card). */
+  bool preventAutoSleep() override { return subActivity && subActivity->preventAutoSleep(); }
 
  private:
   std::unique_ptr<Activity> subActivity;
