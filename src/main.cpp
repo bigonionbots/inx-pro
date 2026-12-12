@@ -4,6 +4,7 @@
  */
 
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #if FREEINK_CAP_BLE_HID_HOST
 #include <BleKeyboardHost.h>
 #endif
@@ -48,6 +49,18 @@
 #include "DeviceRuntime.h"
 #include "state/ReaderSetting.h"
 #include "state/SystemSetting.h"
+#if INX_HAS_AUDIO_MODULE
+#include "abs/AbsClient.h"
+#include "abs/AbsCovers.h"
+#include "abs/AbsQueue.h"
+#include "abs/AbsWifi.h"
+#include "activity/settings/AbsActivity.h"
+#include "activity/settings/AudioPlayerActivity.h"
+#include "activity/settings/ListeningStatsActivity.h"
+#include "system/AudioLink.h"
+#include "system/AudioModule.h"
+#include "system/AudioPlayer.h"
+#endif
 #include "system/FontManager.h"
 #include "system/Fonts.h"
 #include "system/Frontlight.h"
@@ -427,6 +440,35 @@ void onGoToHeatmapReport(const HomeTheme::HeatmapView view) {
   switchTo<HeatmapReport>(render, input, view, [] { onGoToHome(); });
 }
 
+#if INX_HAS_AUDIO_MODULE
+void onGoToAudiobooks() {
+  switchTo<AudioPlayerActivity>(render, input, [] { onGoToHome(); });
+}
+
+/** Audiobook listening stats, from the Audiobooks page; back returns to that page. */
+void onGoToListeningStats() {
+  switchTo<ListeningStatsActivity>(render, input,
+                                   [] { switchTo<AudioPlayerActivity>(render, input, [] { onGoToHome(); }, true); });
+}
+
+/** The T5's Audio module page; there is no module here, so the player stays. */
+void onGoToAudioModule() { onGoToAudiobooks(); }
+
+void onGoToAudiobookshelf() {
+  switchTo<AbsActivity>(render, input, [] { onGoToAudiobooks(); }, [] { onGoToAudiobooks(); });
+}
+
+/** Opens the Audiobookshelf download queue (the Audiobooks page). */
+void onOpenAbsDownloads() {
+  switchTo<AbsActivity>(render, input, [] { onGoToAudiobooks(); }, [] { onGoToAudiobooks(); }, "", true);
+}
+
+/** Opens Audiobookshelf on a recently streamed book and plays it (the Audiobooks page). */
+void onResumeAudiobookshelf(const std::string& itemId) {
+  switchTo<AbsActivity>(render, input, [] { onGoToAudiobooks(); }, [] { onGoToAudiobooks(); }, itemId);
+}
+#endif
+
 void openHomeSubPage(const HomeSubPage::Section section) {
   switchTo<HomeSubPage>(render, input, section, [] { onGoToHome(); });
 }
@@ -549,6 +591,11 @@ void enterDeepSleep() {
 #if FREEINK_CAP_BLE_HID_HOST
   stopBluetooth();
 #endif
+#if INX_HAS_AUDIO_MODULE
+  AudioPlayer::shutdown();
+  AbsQueue::shutdown();
+  AudioModule::shutdown();
+#endif
   switchTo<SleepActivity>(render, input);
   display.deepSleep();
   SdMan.shutdown();
@@ -605,6 +652,19 @@ void setup() {
   sdCardAvailable = SdMan.begin();
 
   setupDisplayAndFonts();
+
+#if INX_HAS_AUDIO_MODULE
+  // malloc() keeps blocks under 4 KB (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL) in internal RAM. A long
+  // audiobook scatters strings, chapter lists and MP4 tables through it, which left the Wi-Fi driver
+  // without DMA blocks on the T5. From 256 bytes up, PSRAM first.
+  heap_caps_malloc_extmem_enable(256);
+  AudioModule::begin();
+  AudioLink::begin();
+  AudioPlayer::begin();
+  Abs::begin();
+  AbsQueue::begin();
+  AbsWifi::prepare();
+#endif
 
   switch (gpio.getWakeupReason()) {
     case HalGPIO::WakeupReason::AfterUSBPower:
@@ -692,7 +752,18 @@ void loop() {
   static unsigned long lastActivityTime = millis();
 
   const bool inputActivity = bleActivity || gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity();
-  if (inputActivity || (currentActivity && currentActivity->preventAutoSleep())) {
+#if INX_HAS_AUDIO_MODULE
+  AudioModule::service();
+  AudioPlayer::service();
+  Abs::service();
+  AbsCovers::service();
+  AbsQueue::service();  // queued downloads run in the background, on the charger
+  // An audiobook keeps playing in the background while reading; queued downloads on the charger.
+  const bool audioAwake = AudioPlayer::keepAwake() || AbsQueue::keepAwake();
+#else
+  constexpr bool audioAwake = false;
+#endif
+  if (inputActivity || audioAwake || (currentActivity && currentActivity->preventAutoSleep())) {
     lastActivityTime = millis();
   }
 

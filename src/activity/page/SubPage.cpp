@@ -11,9 +11,11 @@
 #include <string>
 
 #include "images/Close.h"
+#include "images/Wifi.h"
 #include "system/Fonts.h"
 #include "system/LanguageManager.h"
 #include "system/MappedInputManager.h"
+#include "system/ScreenComponents.h"
 
 namespace {
 constexpr float kBottomEdgeSwipeStartNy = 0.95f;
@@ -37,6 +39,11 @@ int SubPage::header(const GfxRenderer& renderer, const char* name) {
   renderer.text.render(font, navigation::Menu::leftMargin, textY, shownName.c_str(), true,
                        EpdFontFamily::BOLD);
   closeIcon(renderer, renderer.getScreenWidth() - 60, top, size);
+#if INX_HAS_AUDIO_MODULE
+  // Audiobookshelf turns Wi-Fi on and off on demand; show where it stands.
+  constexpr int wifiGap = 16;
+  ScreenComponents::drawWifi(renderer, closeLeft - wifiGap - WIFI_ICON_WIDTH, top + (size - WIFI_ICON_HEIGHT) / 2);
+#endif
   return top + size + 20;
 }
 

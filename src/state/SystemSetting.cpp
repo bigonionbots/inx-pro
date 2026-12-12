@@ -45,7 +45,7 @@ void readAndValidate(FsFile& file, uint8_t& member, const uint8_t maxValue) {
 
 namespace {
 constexpr uint8_t SETTINGS_FILE_VERSION = 1;
-constexpr uint8_t SETTINGS_COUNT = 55;
+constexpr uint8_t SETTINGS_COUNT = 56;
 constexpr uint8_t RESERVED_THUMBNAIL_TITLE_SETTING = 0;
 constexpr uint8_t RESERVED_SLEEP_COVER_FILTER_SETTING = 0;
 constexpr char SETTINGS_FILE[] = "/.system/settings.bin";
@@ -243,6 +243,7 @@ uint32_t settingsHash(const SystemSetting& settings) {
   hashPod(hash, settings.btnVolumeDownLongAction);
   hashPod(hash, settings.btnAiAction);
   hashPod(hash, settings.btnAiLongAction);
+  hashPod(hash, settings.autoResumeDownloadsOnCharge);
   return hash;
 }
 
@@ -379,6 +380,7 @@ bool SystemSetting::saveToFile() const {
   serialization::writePod(outputFile, btnVolumeDownLongAction);
   serialization::writePod(outputFile, btnAiAction);
   serialization::writePod(outputFile, btnAiLongAction);
+  serialization::writePod(outputFile, autoResumeDownloadsOnCharge);
 
   outputFile.close();
 
@@ -653,6 +655,11 @@ bool SystemSetting::loadFromFile() {
                             &btnAiAction, &btnAiLongAction}) {
       if (settingsRead >= fileSettingsCount) break;
       readAndValidate(inputFile, *action, READER_BUTTON_ACTION_COUNT);
+      ++settingsRead;
+    }
+    if (settingsRead < fileSettingsCount) {
+      serialization::readPod(inputFile, autoResumeDownloadsOnCharge);
+      if (autoResumeDownloadsOnCharge > 1) autoResumeDownloadsOnCharge = 1;
       ++settingsRead;
     }
 

@@ -16,6 +16,8 @@
 
 #include <cmath>
 
+#include "MetalioBtAudio.h"
+
 namespace {
 /**
  * The PCF8563, set up once. Rtc::begin() checks the chip is there and writes its CLKOUT
@@ -59,6 +61,9 @@ void HalGPIO::begin() {
   BoardConfig::holdPowerRails();
 
   inputMgr.begin();
+#if METALIO_AUDIO_SELFTEST
+  metalio_audio::startSelfTest();
+#endif
   // The shared I2C bus (expander, touch, TPS65185, gauge, charger, RTC, IMU) at 100 kHz, as the
   // vendor firmware runs it. At the SDK's 400 kHz, transfers failed with a NACK
   // (ESP_ERR_INVALID_RESPONSE) about every 7 s around screen refreshes; at 100 kHz none did.

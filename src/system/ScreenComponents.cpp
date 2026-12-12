@@ -15,9 +15,12 @@
 #include <cstdio>
 #include <string>
 
-#include "state/SystemSetting.h"
-#include "images/Back.h"
+#ifndef SIMULATOR
+#include <WiFi.h>
+#endif
+
 #include "images/ArrowLeft.h"
+#include "images/Back.h"
 #include "images/Battery.h"
 #include "images/BatteryLightning.h"
 #include "images/Library.h"
@@ -25,6 +28,8 @@
 #include "images/Setting.h"
 #include "images/Stats.h"
 #include "images/Sync.h"
+#include "images/Wifi.h"
+#include "state/SystemSetting.h"
 #include "system/Fonts.h"
 
 extern HalGPIO gpio;
@@ -539,3 +544,25 @@ bool ScreenComponents::pageHeaderBackButtonHit(const int x, const int y) {
   return gBackVisible && x >= gBackX - 16 && x < gBackX + gBackSize + 16 && y >= gBackY - 12 &&
          y < gBackY + gBackSize + 12;
 }
+
+namespace {
+int wifiShown = -1;  // what the current frame's icon shows: -1 none, 0 off, 1 connected
+
+bool wifiConnected() {
+#ifdef SIMULATOR
+  return false;
+#else
+  return WiFi.status() == WL_CONNECTED;
+#endif
+}
+}  // namespace
+
+void ScreenComponents::drawWifi(const GfxRenderer& renderer, const int left, const int top) {
+  const bool connected = wifiConnected();
+  renderer.bitmap.icon(connected ? WifiOnIcon : WifiOffIcon, left, top, WIFI_ICON_WIDTH, WIFI_ICON_HEIGHT);
+  wifiShown = connected ? 1 : 0;
+}
+
+void ScreenComponents::forgetWifiShown() { wifiShown = -1; }
+
+bool ScreenComponents::wifiIconStale() { return wifiShown >= 0 && wifiShown != (wifiConnected() ? 1 : 0); }

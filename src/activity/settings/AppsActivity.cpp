@@ -13,6 +13,7 @@
 #include "images/BookAtlas.h"
 #include "images/BookmarkIcon.h"
 #include "images/FavoriteIcon.h"
+#include "images/Headphones.h"
 #include "images/HighlightIcon.h"
 #include "images/Search.h"
 #include "images/StatisticsIcon.h"
@@ -21,6 +22,10 @@
 #include "system/Fonts.h"
 #include "system/LanguageManager.h"
 #include "system/MappedInputManager.h"
+
+#if INX_HAS_AUDIO_MODULE
+extern void onGoToAudiobooks();
+#endif
 
 namespace {
 struct AppItem {
@@ -37,6 +42,9 @@ constexpr AppItem kMenuItems[] = {
     {"Dictionary", "Look up saved words and definitions", BookAtlas},
     {"Store", "Install fonts, languages, dictionaries, and plugins", Store},
     {"OPDS", "Browse books from OPDS catalogs", Search},
+#if INX_HAS_AUDIO_MODULE
+    {"Audiobooks", "Play audiobooks and Audiobookshelf", Headphones},
+#endif
 };
 
 constexpr int kIconSize = 40;
@@ -112,6 +120,11 @@ void AppsActivity::openSelected() {
     case 6:
       enterChild(new OpdsServerListActivity(renderer, mappedInput, close));
       break;
+#if INX_HAS_AUDIO_MODULE
+    case 7:
+      onGoToAudiobooks();
+      break;
+#endif
     default:
       break;
   }

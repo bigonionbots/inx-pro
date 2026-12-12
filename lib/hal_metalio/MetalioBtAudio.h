@@ -1,0 +1,53 @@
+#pragma once
+
+/**
+ * @file MetalioBtAudio.h
+ * @brief The Metalio E-Ink4-Plus's audio chip (BH1098, "ble_chip" in the vendor docs).
+ *
+ * The chip owns the speaker amplifier path and Bluetooth audio. The S31 talks to it over:
+ *  - UART1, 115200 8N1 (ESP TX GPIO39, RX GPIO38): AT commands that select its mode
+ *    (1 = onboard speaker + mic, 2 = Bluetooth transmit to headphones/speakers, 3 = receive).
+ *  - I2S0 with the S31 as SLAVE (BCLK 42, WS 43, DOUT 44, DIN 45): the chip supplies the clock.
+ *    Stereo 32-bit slots, Philips framing; the vendor runs it at 16 kHz.
+ *  - The amplifier enable on TCA9555 P0.4. P0.6 (amplifier input select) stays an input, so the
+ *    board's pulldown keeps it on the chip rather than the 4G voice path.
+ * The chip is powered from the radio rail (P1.4), which the board bring-up keeps on.
+ *
+ * See vendor docs/ble_chip-audio-protocol.en.md (CloudZao/Metalio-E-INK4-Plus).
+ */
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace metalio_audio {
+
+/** Opens the chip's UART. Idempotent. */
+bool begin();
+
+/**
+ * Sends `command` (CRLF added) and waits up to timeoutMs for a reply line containing `expect`
+ * (or any line when null); the line goes to `reply`. Every line received is logged.
+ */
+bool command(const char* command, const char* expect, int timeoutMs, std::string* reply = nullptr);
+
+/** Mode 1, the onboard speaker: AT+RX=2, 700 ms, AT+MODE=1, then waits for "SET MODE 1". */
+bool setSpeakerMode();
+
+/** Starts I2S0 as the chip's slave for `sampleRate` (stereo, 32-bit slots). Restarts if running. */
+bool startI2s(uint32_t sampleRate);
+void stopI2s();
+
+/**
+ * Writes interleaved stereo frames (left/right int32, audio in the top 16 bits). Blocks while the
+ * DMA queue is full, so it runs at the chip's clock. Returns the frames written.
+ */
+size_t write(const int32_t* frames, size_t count, uint32_t timeoutMs);
+
+/** The speaker amplifier (TCA9555 P0.4). */
+void setAmplifier(bool on);
+
+/** Bring-up check (METALIO_AUDIO_SELFTEST builds): logs the chip identity and plays test tones. */
+void startSelfTest();
+
+}  // namespace metalio_audio

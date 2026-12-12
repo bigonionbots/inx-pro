@@ -52,6 +52,12 @@ class ScreenComponents {
   };
 
   static void drawBattery(const GfxRenderer& renderer, int left, int top, bool showPercentage = true);
+  /** The Wi-Fi status icon (WIFI_ICON_WIDTH x WIFI_ICON_HEIGHT): arcs when connected, struck out when not. */
+  static void drawWifi(const GfxRenderer& renderer, int left, int top);
+  /** Call before rendering a frame: forgets the Wi-Fi state the last frame showed. */
+  static void forgetWifiShown();
+  /** True when this frame drew the Wi-Fi icon and Wi-Fi has since connected or dropped: redraw. */
+  static bool wifiIconStale();
   static void drawBatteryRightAligned(const GfxRenderer& renderer, int right, int top,
                                       bool showPercentage = true);
   static bool drawMenuClock(const GfxRenderer& renderer, int left, int top);

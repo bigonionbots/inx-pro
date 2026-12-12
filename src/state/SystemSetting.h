@@ -449,6 +449,9 @@ class SystemSetting {
   uint8_t btnAiAction = BTN_ACTION_QUICK_ACTIONS;
   uint8_t btnAiLongAction = BTN_ACTION_NONE;
 
+  /** Audiobookshelf: start queued downloads again when a charger is plugged in (INX_HAS_AUDIO_MODULE). */
+  uint8_t autoResumeDownloadsOnCharge = 1;
+
   /** Book image quality (READER_IMAGE_QUALITY): 0=Low(1-bit), 1=Medium(fast 2-bit grayscale),
    *  2=High(quality 2-bit grayscale with text preserved). */
   enum READER_IMAGE_QUALITY {
