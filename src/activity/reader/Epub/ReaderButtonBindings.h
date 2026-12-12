@@ -7,7 +7,8 @@
  * Self-contained wrapper (same shape as EpubDictionaryUi/EpubAnnotationUi: a `friend class` of
  * EpubActivity that reaches back into its private helpers) so button handling doesn't spread through
  * EpubActivity.cpp. The X4 Pro's left/right and Sticky's Up/Down buttons use the Reader Button Mapping
- * settings; the generic dispatcher remains shared with the power button and Quick Actions popup.
+ * settings, as do the Metalio E-Ink4-Plus's volume rocker and AI button; the generic dispatcher remains
+ * shared with the power button and Quick Actions popup.
  */
 
 #include <cstdint>
@@ -41,17 +42,24 @@ class ReaderButtonBindings {
     bool active = false;
     unsigned long pressStartMs = 0;
     bool longFired = false;
+    /** INX_HAS_VOLUME_KEYS: the volume key (HalGPIO::VolumeKey) that started this press, if any. */
+    uint8_t volumeKey = 0;
   };
 
   bool handleButton(EpubActivity& act, MappedInputManager::Button button, PressState& state, uint8_t shortAction,
                     uint8_t longAction);
+  /** INX_HAS_AI_BUTTON: the AI button (Confirm) with its own short and long actions. */
+  bool handleAiButton(EpubActivity& act);
 
   PressState upState_;
   PressState downState_;
+  PressState aiState_;
   bool pendingDoubleTap_ = false;
   uint8_t pendingDoubleTapAction_ = SystemSetting::BTN_ACTION_NONE;
   uint8_t pendingDoubleTapZone_ = 0;
   unsigned long pendingDoubleTapAtMs_ = 0;
   static constexpr unsigned long kLongPressMs = 700;
   static constexpr unsigned long kDoubleTapWindowMs = 400;
+  /** How long a Confirm hold takes to add a bookmark (EpubActivity's bookmarkHoldMs). */
+  static constexpr unsigned long kBookmarkHoldMs = 1000;
 };

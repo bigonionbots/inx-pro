@@ -17,6 +17,9 @@
 #if INX_HAS_FRONTLIGHT || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_MURPHY_M4 || FREEINK_DEVICE_PICCO
 #include "system/Frontlight.h"
 #endif
+#if INX_HAS_VOLUME_KEYS
+#include <HalGPIO.h>
+#endif
 
 namespace {
 uint8_t tapZoneAction(const float nx, const float ny) {
@@ -139,6 +142,11 @@ bool ReaderButtonBindings::handleInput(EpubActivity& act) {
     }
   }
 
+#if INX_HAS_AI_BUTTON
+  if (handleAiButton(act)) {
+    return true;
+  }
+#endif
   if (handleButton(act, MappedInputManager::Button::Up, upState_, READER_SETTINGS.btnLeftAction,
                    READER_SETTINGS.btnLeftLongAction)) {
     return true;
@@ -150,8 +158,8 @@ bool ReaderButtonBindings::handleInput(EpubActivity& act) {
   return false;
 }
 
-bool ReaderButtonBindings::handleButton(EpubActivity& act, const MappedInputManager::Button button,
-                                        PressState& state, const uint8_t shortAction, const uint8_t longAction) {
+bool ReaderButtonBindings::handleButton(EpubActivity& act, const MappedInputManager::Button button, PressState& state,
+                                        uint8_t shortAction, uint8_t longAction) {
   const bool isPressed = act.mappedInput.isPressed(button);
   const unsigned long now = millis();
 
@@ -159,8 +167,22 @@ bool ReaderButtonBindings::handleButton(EpubActivity& act, const MappedInputMana
     state.active = true;
     state.pressStartMs = now;
     state.longFired = false;
+#if INX_HAS_VOLUME_KEYS
+    state.volumeKey = static_cast<uint8_t>(gpio.pressedVolumeKey());
+#endif
     return false;
   }
+
+#if INX_HAS_VOLUME_KEYS
+  // The volume rocker arrives as Up/Down too; a press it started takes the volume key's actions.
+  if (state.volumeKey == static_cast<uint8_t>(HalGPIO::VolumeKey::Up)) {
+    shortAction = SETTINGS.btnVolumeUpAction;
+    longAction = SETTINGS.btnVolumeUpLongAction;
+  } else if (state.volumeKey == static_cast<uint8_t>(HalGPIO::VolumeKey::Down)) {
+    shortAction = SETTINGS.btnVolumeDownAction;
+    longAction = SETTINGS.btnVolumeDownLongAction;
+  }
+#endif
 
   if (isPressed && state.active && !state.longFired && now - state.pressStartMs >= kLongPressMs) {
     state.longFired = true;
@@ -180,9 +202,45 @@ bool ReaderButtonBindings::handleButton(EpubActivity& act, const MappedInputMana
   return false;
 }
 
+bool ReaderButtonBindings::handleAiButton(EpubActivity& act) {
+  const bool isPressed = act.mappedInput.isPressed(MappedInputManager::Button::Confirm);
+  const unsigned long now = millis();
+  PressState& state = aiState_;
+
+  if (isPressed && !state.active) {
+    state.active = true;
+    state.pressStartMs = now;
+    state.longFired = false;
+    return false;
+  }
+
+  const uint8_t longAction = SETTINGS.btnAiLongAction;
+  if (isPressed && state.active && !state.longFired && longAction != SystemSetting::BTN_ACTION_NONE &&
+      now - state.pressStartMs >= kLongPressMs) {
+    state.longFired = true;
+    dispatch(act, longAction);
+    return true;
+  }
+
+  if (!isPressed && state.active) {
+    state.active = false;
+    // Consuming the release after a long action also keeps it from adding a bookmark.
+    if (state.longFired) return true;
+    if (now - state.pressStartMs < kBookmarkHoldMs) {
+      dispatch(act, SETTINGS.btnAiAction);
+      return true;
+    }
+    // Held for a bookmark with no long action set: EpubActivity adds it on this release.
+    return false;
+  }
+
+  return false;
+}
+
 void ReaderButtonBindings::reset() {
   upState_ = PressState{};
   downState_ = PressState{};
+  aiState_ = PressState{};
   pendingDoubleTap_ = false;
   pendingDoubleTapAction_ = SystemSetting::BTN_ACTION_NONE;
   pendingDoubleTapZone_ = 0;

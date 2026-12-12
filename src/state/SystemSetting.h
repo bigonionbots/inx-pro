@@ -437,7 +437,17 @@ class SystemSetting {
   uint8_t x4proHomeButton = X4PRO_HOME_BUTTON_BACK;
   uint8_t x4proHomeDoubleTap = X4PRO_HOME_DOUBLE_TAP_NONE;
 
-
+  /** Reader actions (READER_BUTTON_ACTION) for a volume rocker (INX_HAS_VOLUME_KEYS: the Metalio
+   *  E-Ink4-Plus), set apart from the Up/Down keys it shares a button code with. In menus it stays
+   *  Up/Down. Stored on every board. */
+  uint8_t btnVolumeUpAction = BTN_ACTION_PAGE_PREVIOUS;
+  uint8_t btnVolumeUpLongAction = BTN_ACTION_CHAPTER_SKIP_PREVIOUS;
+  uint8_t btnVolumeDownAction = BTN_ACTION_PAGE_NEXT;
+  uint8_t btnVolumeDownLongAction = BTN_ACTION_CHAPTER_SKIP_NEXT;
+  /** Reader actions for the AI button (INX_HAS_AI_BUTTON: the Metalio's BOOT key, Confirm in menus).
+   *  With no hold action, holding it adds a bookmark as Confirm does. */
+  uint8_t btnAiAction = BTN_ACTION_QUICK_ACTIONS;
+  uint8_t btnAiLongAction = BTN_ACTION_NONE;
 
   /** Book image quality (READER_IMAGE_QUALITY): 0=Low(1-bit), 1=Medium(fast 2-bit grayscale),
    *  2=High(quality 2-bit grayscale with text preserved). */

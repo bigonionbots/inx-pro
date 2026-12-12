@@ -71,6 +71,12 @@ class HalGPIO {
   TouchSwipe touchSwipe() const { return touchSwipeDirection; }
   bool touchSwipeStart(float& nx, float& ny) const;
 
+  /** Which volume key, if either, started the latest BTN_UP/BTN_DOWN press. The SDK reports the
+   *  volume rocker as BTN_UP/BTN_DOWN, the same as the PREV/NEXT keys below the glass; the
+   *  reader maps the two apart (INX_HAS_VOLUME_KEYS). */
+  enum class VolumeKey : uint8_t { None, Up, Down };
+  VolumeKey pressedVolumeKey() const { return pressedVolumeKey_; }
+
   enum class MotionGesture : uint8_t { None, Previous, Next };
   MotionGesture readMotionGesture(uint8_t orientation, uint8_t mode, uint8_t sensitivity);
 
@@ -122,6 +128,7 @@ class HalGPIO {
   void serviceTouchGestures();
 
   bool suppressTouchUntilRelease = false;
+  VolumeKey pressedVolumeKey_ = VolumeKey::None;
 };
 
 extern HalGPIO gpio;

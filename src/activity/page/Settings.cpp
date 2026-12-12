@@ -3,18 +3,18 @@
  * @brief Settings page and embedded settings panels.
  */
 
-
-
-
 #include "Settings.h"
 
-#include <cstdio>
 #include <GfxRenderer.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
-#include "activity/page/navigation/Menu.h"
 #include "activity/page/components/global/Button.h"
+#include "activity/page/navigation/Menu.h"
 #include "activity/settings/CategorySettingsActivity.h"
 #include "activity/settings/ReaderPresetsActivity.h"
 #include "activity/settings/SettingsListLayout.h"
@@ -29,6 +29,40 @@ extern void onGoToFileTransfer();
 extern void onGoToStatistics();
 
 namespace {
+#if INX_HAS_VOLUME_KEYS || INX_HAS_AI_BUTTON
+/**
+ * Choices for a reader button action, as Button Mapping offers them: None, then the actions a
+ * button can run (not those that need a selection, such as Dictionary) in label order.
+ */
+void readerButtonActionChoices(std::vector<std::string>& labels, std::vector<uint8_t>& values) {
+  values = {SystemSetting::BTN_ACTION_NONE};
+  for (int action = 1; action < static_cast<int>(SystemSetting::READER_BUTTON_ACTION_COUNT); ++action) {
+    if (action == SystemSetting::BTN_ACTION_BOOKMARK || action == SystemSetting::BTN_ACTION_DICTIONARY ||
+        action == SystemSetting::BTN_ACTION_ANNOTATE || action == SystemSetting::BTN_ACTION_OPEN_SETTINGS ||
+        action == SystemSetting::BTN_ACTION_GENERATE_FULL_DATA ||
+        action == SystemSetting::BTN_ACTION_GENERATE_THUMBNAIL) {
+      continue;
+    }
+#if !INX_HAS_FRONTLIGHT
+    if (action == SystemSetting::BTN_ACTION_TOGGLE_LIGHT) continue;
+#endif
+    values.push_back(static_cast<uint8_t>(action));
+  }
+  std::sort(values.begin() + 1, values.end(), [](const uint8_t a, const uint8_t b) {
+    return strcmp(SystemSetting::readerButtonActionLabel(a), SystemSetting::readerButtonActionLabel(b)) < 0;
+  });
+  labels.clear();
+  for (const uint8_t action : values) labels.emplace_back(SystemSetting::readerButtonActionLabel(action));
+}
+
+/** A Buttons row that picks the reader action of one press of a board-specific key. */
+SettingInfo readerButtonActionSetting(const char* name, uint8_t SystemSetting::* slot) {
+  std::vector<std::string> labels;
+  std::vector<uint8_t> values;
+  readerButtonActionChoices(labels, values);
+  return SettingInfo::Enum(name, slot, labels, values, GroupType::BUTTONS);
+}
+#endif
 
 constexpr int panelTabY = SettingsListLayout::kHeaderContentTop - 10;
 constexpr int panelTabHeight = Button::height + 25;
@@ -129,6 +163,18 @@ std::vector<SettingInfo> buildSystemSettings() {
                                        {SystemSetting::SHORT_PWRBTN::SLEEP,
                                         SystemSetting::SHORT_PWRBTN::PAGE_REFRESH},
                                        GroupType::BUTTONS));
+#if INX_HAS_VOLUME_KEYS
+  // Reader actions; in menus the rocker moves the selection like Up/Down.
+  settings.push_back(readerButtonActionSetting("Volume Up", &SystemSetting::btnVolumeUpAction));
+  settings.push_back(readerButtonActionSetting("Volume Up Hold", &SystemSetting::btnVolumeUpLongAction));
+  settings.push_back(readerButtonActionSetting("Volume Down", &SystemSetting::btnVolumeDownAction));
+  settings.push_back(readerButtonActionSetting("Volume Down Hold", &SystemSetting::btnVolumeDownLongAction));
+#endif
+#if INX_HAS_AI_BUTTON
+  // Reader actions; in menus the AI button is Confirm. With no hold action, holding it bookmarks.
+  settings.push_back(readerButtonActionSetting("AI Button", &SystemSetting::btnAiAction));
+  settings.push_back(readerButtonActionSetting("AI Button Hold", &SystemSetting::btnAiLongAction));
+#endif
 #if FREEINK_DEVICE_PICCO
   settings.push_back(SettingInfo::Enum("Toggle", &SystemSetting::piccoToggleMode,
                                        {"Light", "Power", "Dark mode", "Flick to turn", "Light + Lock"},

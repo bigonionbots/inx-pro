@@ -111,6 +111,15 @@ void HalGPIO::serviceTouchGestures() {
 
 void HalGPIO::update() {
   inputMgr.update();
+  if (inputMgr.wasPressed(BTN_UP) || inputMgr.wasPressed(BTN_DOWN)) {
+    // The SDK just sampled the expander for this update; readPressedKeys() returns that cached
+    // sample (20 ms), so this costs no bus traffic. A bezel key press shows no volume key.
+    namespace plus = freeink::metalioplus;
+    const uint16_t keys = plus::readPressedKeys();
+    pressedVolumeKey_ = (keys & (1u << plus::PIN_VOLUME_UP))     ? VolumeKey::Up
+                        : (keys & (1u << plus::PIN_VOLUME_DOWN)) ? VolumeKey::Down
+                                                                 : VolumeKey::None;
+  }
   const auto& touch = BoardConfig::ACTIVE.touch;
   touchGesture.update(inputMgr, touch.rawMaxX - touch.rawMinX, touch.rawMaxY - touch.rawMinY);
   float pressedNx = 0.0f;
