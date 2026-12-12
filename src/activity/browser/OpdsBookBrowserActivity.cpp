@@ -7,19 +7,24 @@
 
 #include <Epub.h>
 #include <GfxRenderer.h>
+#include <HalGPIO.h>
 #include <HardwareSerial.h>
 #include <OpdsStream.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
 
+#include <algorithm>
+#include <cstdio>
+#include <string>
+
+#include "activity/network/WifiSelectionActivity.h"
 #include "activity/page/SubPage.h"
 #include "activity/page/components/global/Button.h"
-#include "activity/network/WifiSelectionActivity.h"
+#include "activity/settings/SettingsListLayout.h"
 #include "network/HttpDownloader.h"
 #include "system/Fonts.h"
 #include "system/MappedInputManager.h"
 #include "system/ScreenComponents.h"
-#include "activity/settings/SettingsListLayout.h"
 #include "util/StringUtils.h"
 #include "util/UrlUtils.h"
 
@@ -42,6 +47,45 @@ ButtonBounds retryButtonBounds(const GfxRenderer& renderer) {
 
 bool contains(const ButtonBounds& bounds, const int x, const int y) {
   return x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height;
+}
+
+/** Where the download screen's lines go, spaced by the system font's line height. */
+struct DownloadLayout {
+  int headingY;
+  int titleY;
+  int barY;
+  int speedY;
+  int buttonY;
+};
+constexpr int kDownloadBarHeight = 20;
+
+DownloadLayout downloadLayout(const GfxRenderer& renderer) {
+  const int lineHeight = renderer.text.getLineHeight(systemFontId());
+  const int gap = std::max(12, lineHeight / 2);
+  DownloadLayout l{};
+  l.headingY = renderer.getScreenHeight() / 2 - 2 * lineHeight - gap;
+  l.titleY = l.headingY + lineHeight + gap / 2;
+  l.barY = l.titleY + lineHeight + gap;
+  // drawProgressBar() writes the percentage 15 px under the bar: the speed line goes below that.
+  l.speedY = l.barY + kDownloadBarHeight + 15 + lineHeight + gap / 2;
+  l.buttonY = l.speedY + lineHeight + gap;
+  return l;
+}
+
+ButtonBounds cancelButtonBounds(const GfxRenderer& renderer) {
+  const int width = Button::width(renderer, "Cancel", systemFontId());
+  return {(renderer.getScreenWidth() - width) / 2, downloadLayout(renderer).buttonY, width, Button::height};
+}
+
+/** "850 KB" / "12.3 MB". */
+std::string formatBytes(const size_t bytes) {
+  char text[24];
+  if (bytes < 1024 * 1024) {
+    snprintf(text, sizeof(text), "%u KB", static_cast<unsigned>(bytes / 1024));
+  } else {
+    snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+  }
+  return text;
 }
 }
 
@@ -268,15 +312,27 @@ void OpdsBookBrowserActivity::render() const {
   }
 
   if (state == BrowserState::DOWNLOADING) {
-    renderer.text.centered(systemFontId(), pageHeight / 2 - 40, "Downloading...");
-    renderer.text.centered(systemFontId(), pageHeight / 2 - 10, statusMessage.c_str());
+    const DownloadLayout layout = downloadLayout(renderer);
+    renderer.text.centered(systemFontId(), layout.headingY, "Downloading...");
+    const std::string title = renderer.text.truncate(systemFontId(), statusMessage.c_str(), pageWidth - 60);
+    renderer.text.centered(systemFontId(), layout.titleY, title.c_str());
     if (downloadTotal > 0) {
       const int barWidth = pageWidth - 100;
-      constexpr int barHeight = 20;
       constexpr int barX = 50;
-      const int barY = pageHeight / 2 + 20;
-      ScreenComponents::drawProgressBar(renderer, barX, barY, barWidth, barHeight, downloadProgress, downloadTotal);
+      ScreenComponents::drawProgressBar(renderer, barX, layout.barY, barWidth, kDownloadBarHeight, downloadProgress,
+                                        downloadTotal);
     }
+    // Speed (over the last second) and how much has arrived.
+    std::string speedLine;
+    if (downloadCancel) {
+      speedLine = "Cancelling...";
+    } else {
+      if (downloadBytesPerSecond > 0) speedLine = formatBytes(downloadBytesPerSecond) + "/s   \xC2\xB7   ";
+      speedLine += formatBytes(downloadProgress);
+      if (downloadTotal > 0) speedLine += " of " + formatBytes(downloadTotal);
+    }
+    renderer.text.centered(systemFontId(), layout.speedY, speedLine.c_str());
+    if (!downloadCancel) Button::render(renderer, cancelButtonBounds(renderer), "Cancel", false, systemFontId());
     renderer.displayBuffer();
     return;
   }
@@ -407,6 +463,11 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
   statusMessage = book.title;
   downloadProgress = 0;
   downloadTotal = 0;
+  downloadCancel = false;
+  downloadBytesPerSecond = 0;
+  speedSampleBytes = 0;
+  speedSampleMs = millis();
+  shownPercent = -1;
   updateRequired = true;
 
   std::string downloadUrl = UrlUtils::buildUrl(serverUrl, book.href);
@@ -419,12 +480,28 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
 
   INX_SERIAL.printf("[%lu] [OPDS] Downloading: %s -> %s\n", millis(), downloadUrl.c_str(), filename.c_str());
 
-  const auto result = HttpDownloader::downloadToFile(downloadUrl, filename, serverUsername, serverPassword,
-                                                     [this](const size_t downloaded, const size_t total) {
-                                                       downloadProgress = downloaded;
-                                                       downloadTotal = total;
-                                                       updateRequired = true;
-                                                     });
+  const auto result = HttpDownloader::downloadToFile(
+      downloadUrl, filename, serverUsername, serverPassword,
+      [this](const size_t downloaded, const size_t total) {
+        downloadProgress = downloaded;
+        downloadTotal = total;
+        // Redraw when the percentage or the speed changes, not for every 4 KB read.
+        const unsigned long now = millis();
+        if (now - speedSampleMs >= 1000) {
+          downloadBytesPerSecond =
+              static_cast<uint32_t>((downloaded - speedSampleBytes) * 1000ULL / (now - speedSampleMs));
+          speedSampleBytes = downloaded;
+          speedSampleMs = now;
+          updateRequired = true;
+        }
+        const int percent = total > 0 ? static_cast<int>(downloaded * 100ULL / total) : -1;
+        if (percent != shownPercent) {
+          shownPercent = percent;
+          updateRequired = true;
+        }
+        pollDownloadCancel();
+      },
+      &downloadCancel);
 
   if (result == HttpDownloader::OK) {
     INX_SERIAL.printf("[%lu] [OPDS] Download complete: %s\n", millis(), filename.c_str());
@@ -435,9 +512,35 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
 
     state = BrowserState::BROWSING;
     updateRequired = true;
+  } else if (result == HttpDownloader::ABORTED) {
+    INX_SERIAL.printf("[%lu] [OPDS] Download cancelled: %s\n", millis(), filename.c_str());
+    state = BrowserState::BROWSING;  // the partial file is gone; back to the list
+    updateRequired = true;
   } else {
     state = BrowserState::ERROR;
     errorMessage = "Download failed";
+    updateRequired = true;
+  }
+}
+
+void OpdsBookBrowserActivity::pollDownloadCancel() {
+  const unsigned long now = millis();
+  if (downloadCancel || now - lastInputPollMs < 30) return;
+  lastInputPollMs = now;
+  // The download holds the main loop, which would read the input: read it here.
+  gpio.update();
+  bool cancel = mappedInput.wasReleased(MappedInputManager::Button::Back);
+  if (!cancel && mappedInput.hasTouch()) {
+    float tapNx = 0.0f;
+    float tapNy = 0.0f;
+    if (mappedInput.wasTouchTapInScreen(renderer, tapNx, tapNy)) {
+      const int x = static_cast<int>(tapNx * renderer.getScreenWidth());
+      const int y = static_cast<int>(tapNy * renderer.getScreenHeight());
+      cancel = contains(cancelButtonBounds(renderer), x, y);
+    }
+  }
+  if (cancel) {
+    downloadCancel = true;
     updateRequired = true;
   }
 }

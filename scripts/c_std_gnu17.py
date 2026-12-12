@@ -12,7 +12,9 @@ Import("env")  # noqa: F821  (SCons builtin)
 
 def _gnu17(env, node):
     flags = [f for f in env.get("CFLAGS", []) if not (isinstance(f, str) and f.startswith("-std=gnu2"))]
-    return env.Object(node, CFLAGS=flags + ["-std=gnu17"])
+    # One node, not the NodeList env.Object() returns: later middlewares (the ESP-IDF build used for
+    # custom_sdkconfig) call node.srcnode() on it.
+    return env.Object(node, CFLAGS=flags + ["-std=gnu17"])[0]
 
 
 env.AddBuildMiddleware(_gnu17, "*.c")  # noqa: F821

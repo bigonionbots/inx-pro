@@ -56,6 +56,14 @@ class OpdsBookBrowserActivity final : public ActivityWithSubactivity {
   std::string statusMessage;
   size_t downloadProgress = 0;
   size_t downloadTotal = 0;
+  /** Set by Back or the Cancel button during a download (polled from its progress callback, as the
+   *  download runs on the main loop); HttpDownloader stops at its next read. */
+  volatile bool downloadCancel = false;
+  uint32_t downloadBytesPerSecond = 0;  ///< over the last second
+  size_t speedSampleBytes = 0;
+  unsigned long speedSampleMs = 0;
+  int shownPercent = -1;
+  unsigned long lastInputPollMs = 0;
 
   const std::function<void()> onGoToHome;
   std::string serverUrl;
@@ -83,4 +91,6 @@ class OpdsBookBrowserActivity final : public ActivityWithSubactivity {
   void navigateBack();
   /** Downloads the given book entry to the SD card. */
   void downloadBook(const OpdsEntry& book);
+  /** During a download: reads the buttons and touch for Back or the Cancel button. */
+  void pollDownloadCancel();
 };
