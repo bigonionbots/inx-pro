@@ -49,6 +49,6 @@ class PluginManagerActivity final : public ActivityWithSubactivity {
   static void workerTaskTrampoline(void* param);
   static void displayTaskTrampoline(void* param);
   [[noreturn]] void workerTaskLoop();
-  [[noreturn]] void displayTaskLoop();
+  void displayTaskLoop();
   void render();
 };

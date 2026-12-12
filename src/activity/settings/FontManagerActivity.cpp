@@ -202,21 +202,20 @@ void FontManagerActivity::onEnter() {
 
 void FontManagerActivity::onExit() {
   shuttingDown_ = true;
-
+  // Let the worker and display tasks finish and delete themselves. Deleting them from here
+  // could stop one inside a held lock (the SD lock the install keeps for its whole download,
+  // the HTTP client's, the panel's) and freeze every later screen. The install stops at its
+  // next read once it sees shuttingDown_, so this waits at most one network timeout.
   const unsigned long start = millis();
-  while (installTaskHandle_ && millis() - start < 1500) {
+  bool logged = false;
+  while (installTaskHandle_ || displayTaskHandle_) {
+    if (!logged && millis() - start > 2000) {
+      INX_SERIAL.printf("[%lu] [PKG] waiting for the install to stop\n", millis());
+      logged = true;
+    }
     vTaskDelay(pdMS_TO_TICKS(10));
   }
   ActivityWithSubactivity::onExit();
-
-  if (installTaskHandle_) {
-    vTaskDeleteWithCaps(installTaskHandle_);
-    installTaskHandle_ = nullptr;
-  }
-  if (displayTaskHandle_) {
-    vTaskDeleteWithCaps(displayTaskHandle_);
-    displayTaskHandle_ = nullptr;
-  }
   if (renderingMutex_) {
     vSemaphoreDelete(renderingMutex_);
     renderingMutex_ = nullptr;
@@ -458,7 +457,7 @@ void FontManagerActivity::startInstallation() {
 
 void FontManagerActivity::displayTaskLoop() {
   INX_SERIAL.printf("[%lu] [FONT-UI] display task started\n", millis());
-  while (true) {
+  while (!shuttingDown_) {
     if (updateRequired_) {
       updateRequired_ = false;
       if (renderingMutex_ && xSemaphoreTake(renderingMutex_, pdMS_TO_TICKS(100)) == pdTRUE) {
@@ -471,6 +470,8 @@ void FontManagerActivity::displayTaskLoop() {
     }
     vTaskDelay(pdMS_TO_TICKS(20));
   }
+  displayTaskHandle_ = nullptr;
+  vTaskDeleteWithCaps(nullptr);
 }
 
 void FontManagerActivity::installTaskLoop() {
@@ -493,7 +494,7 @@ void FontManagerActivity::installTaskLoop() {
             updateRequired_ = true;
           }
         },
-        false);
+        false, &shuttingDown_);
     if (installed) {
       fontCatalogNeedsRescan_ = true;
       if (renderingMutex_ && xSemaphoreTake(renderingMutex_, portMAX_DELAY) == pdTRUE) {
