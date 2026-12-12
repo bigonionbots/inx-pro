@@ -156,7 +156,8 @@ void decodeTaskMain(void*) {
   bool decoderReady = false;
   bool starving = false;
   bool ownsStream = false;   // this task started the adapter's stream (not the test tone)
-  uint32_t idleSinceMs = 0;  // when the book's stream went idle (0: it is not)
+  bool idle = false;         // the book's stream is idle
+  uint32_t idleSinceMs = 0;  // since when
   uint32_t loadLogMs = 0;
   uint64_t decodeUs = 0;
   uint64_t audioUs = 0;
@@ -193,16 +194,21 @@ void decodeTaskMain(void*) {
       resampler.reset();
     }
     if (now != PlayState::Idle) {
-      idleSinceMs = 0;
+      idle = false;
     } else if (ownsStream) {
       // The book stopped: free the adapter (the test tone needs it), but not during a seek, which
       // stops one stream and starts the next. Starting the adapter again needs DMA-capable
       // internal RAM that may not be there with a book open in the reader.
-      if (idleSinceMs == 0) idleSinceMs = millis() | 1;
+      // (A separate flag: "millis() | 1" as a non-zero start time is 1 ms in the future half the
+      // time, and the unsigned difference then wraps: the stream was released at once.)
+      if (!idle) {
+        idle = true;
+        idleSinceMs = millis();
+      }
       if (millis() - idleSinceMs >= IDLE_RELEASE_MS) {
         UsbAudioOut::streamStop();
         ownsStream = false;
-        idleSinceMs = 0;
+        idle = false;
       }
     }
     if (now == PlayState::Idle || now == PlayState::Finished || isPaused || !decoderReady) {
