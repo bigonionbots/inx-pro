@@ -599,7 +599,8 @@ std::vector<TrackInfo> tracks;
 std::vector<AudioChapter> bookChapters;  // in the whole book; empty when the book has none
 std::string coverPath;                   // see View::coverPath
 uint32_t pausedAtMs = 0;                 // when the current pause began
-uint32_t handedWifiAtMs = 0;             // resumeAfterScreen() holds an AbsWifi user since then (0: none)
+bool handedWifi = false;                 // resumeAfterScreen() holds an AbsWifi user
+uint32_t handedWifiAtMs = 0;             // since then
 bool wifiParked = false;                 // streamed book paused long enough to stop the stream
 std::string bookAuthor;                  // for the recent list ("" when unknown)
 int track = 0;
@@ -1559,8 +1560,9 @@ void resumeAfterScreen(const bool wasPlaying, const bool wifiHeld) {
   if (resume) togglePause();
   if (wifiHeld) {
     if (resume && remote) {
-      if (handedWifiAtMs != 0) AbsWifi::release();  // one hand-over at a time
-      handedWifiAtMs = millis() | 1;
+      if (handedWifi) AbsWifi::release();  // one hand-over at a time
+      handedWifi = true;
+      handedWifiAtMs = millis();
     } else {
       AbsWifi::release();
     }
@@ -1766,8 +1768,8 @@ void service() {
   if (retryStreamAtMs != 0 && static_cast<int32_t>(millis() - retryStreamAtMs) >= 0) startStream(positionMs);
   // The Wi-Fi hold resumeAfterScreen() took over: the resumed stream holds its own by now.
   logStreamHealth();
-  if (handedWifiAtMs != 0 && millis() - handedWifiAtMs >= HANDED_WIFI_HOLD_MS) {
-    handedWifiAtMs = 0;
+  if (handedWifi && millis() - handedWifiAtMs >= HANDED_WIFI_HOLD_MS) {
+    handedWifi = false;
     AbsWifi::release();
   }
 

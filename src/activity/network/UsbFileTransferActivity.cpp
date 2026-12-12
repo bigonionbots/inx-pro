@@ -58,6 +58,48 @@ ButtonBounds usbActionButtonBounds(const GfxRenderer& renderer, const char* labe
 
 #if FREEINK_CAP_USB_MSC
 #include <SDCardManager.h>
+
+#include "system/UsbSessionTrace.h"
+#if INX_HAS_AUDIO_MODULE
+#include "system/AudioPlayer.h"
+#endif
+#endif
+
+#if FREEINK_CAP_USB_MSC
+namespace {
+/** The SD card as the host sees it, timing each read and write into UsbSessionTrace. */
+class TimedBlockDevice final : public FsBlockDeviceInterface {
+ public:
+  void attach(FsBlockDeviceInterface* inner) { inner_ = inner; }
+  void end() override { inner_->end(); }
+  bool isBusy() override { return inner_->isBusy(); }
+  Sector_t sectorCount() override { return inner_->sectorCount(); }
+  bool syncDevice() override { return inner_->syncDevice(); }
+  bool readSector(const Sector_t sector, uint8_t* dst) override {
+    return timed(false, 1, [&] { return inner_->readSector(sector, dst); });
+  }
+  bool readSectors(const Sector_t sector, uint8_t* dst, const size_t ns) override {
+    return timed(false, ns, [&] { return inner_->readSectors(sector, dst, ns); });
+  }
+  bool writeSector(const Sector_t sector, const uint8_t* src) override {
+    return timed(true, 1, [&] { return inner_->writeSector(sector, src); });
+  }
+  bool writeSectors(const Sector_t sector, const uint8_t* src, const size_t ns) override {
+    return timed(true, ns, [&] { return inner_->writeSectors(sector, src, ns); });
+  }
+
+ private:
+  template <typename Op>
+  static bool timed(const bool write, const size_t sectors, Op op) {
+    UsbSessionTrace::operationStarted();
+    const bool ok = op();
+    UsbSessionTrace::operationFinished(write, static_cast<uint32_t>(sectors), ok);
+    return ok;
+  }
+  FsBlockDeviceInterface* inner_ = nullptr;
+};
+TimedBlockDevice timedDevice;
+}  // namespace
 #endif
 
 void UsbFileTransferActivity::onEnter() {
@@ -67,8 +109,13 @@ void UsbFileTransferActivity::onEnter() {
   render();
 
 #if FREEINK_CAP_USB_MSC
+#if INX_HAS_AUDIO_MODULE
+  AudioPlayer::stop();  // it reads the card, which is about to be the host's
+#endif
+  UsbSessionTrace::record(UsbSessionTrace::Event::Start);
   auto* const rawBlockDevice = SdMan.detachFilesystemForRawAccess();
-  if (!rawBlockDevice || !usb.begin(rawBlockDevice)) {
+  if (rawBlockDevice) timedDevice.attach(rawBlockDevice);
+  if (!rawBlockDevice || !usb.begin(&timedDevice)) {
     if (rawBlockDevice) SdMan.begin();
     state = State::Error;
     render();
@@ -77,6 +124,7 @@ void UsbFileTransferActivity::onEnter() {
 
   storageDetached = true;
   usbSessionStarted = true;
+  storageInUse_ = true;
   state = State::WaitingForHost;
 #else
   state = State::Error;
@@ -87,11 +135,13 @@ void UsbFileTransferActivity::onEnter() {
 
 void UsbFileTransferActivity::onExit() {
 #if FREEINK_CAP_USB_MSC
+  if (usbSessionStarted) UsbSessionTrace::record(UsbSessionTrace::Event::Exit);
   if (usb.active()) usb.end();
   if (storageDetached) {
     SdMan.begin();
     storageDetached = false;
   }
+  storageInUse_ = false;
   if (usbSessionStarted && !restartRequested) {
     restartRequested = true;
     handoffUsbOtgToSerialJtag();
@@ -136,6 +186,10 @@ void UsbFileTransferActivity::loop() {
   if (!usb.active()) return;
 
   const auto usbState = usb.state();
+  if (usbState != freeink::UsbMassStorageState::Disconnected && hostGone) {
+    hostGone = false;
+    UsbSessionTrace::record(UsbSessionTrace::Event::HostBack);
+  }
   State nextState = state;
   switch (usbState) {
     case freeink::UsbMassStorageState::WaitingForHost:
@@ -147,8 +201,22 @@ void UsbFileTransferActivity::loop() {
     case freeink::UsbMassStorageState::Accessed:
       nextState = State::Accessed;
       break;
-    case freeink::UsbMassStorageState::Ejected:
     case freeink::UsbMassStorageState::Disconnected:
+      // Give the host a moment to mount it again before ending the session (and restarting).
+      if (!hostGone) {
+        hostGone = true;
+        disconnectedSinceMs = millis();
+        UsbSessionTrace::record(UsbSessionTrace::Event::HostDropped);
+      }
+      if (millis() - disconnectedSinceMs < kReconnectGraceMs) {
+        nextState = State::WaitingForHost;
+        break;
+      }
+      UsbSessionTrace::record(UsbSessionTrace::Event::GraceExpired);
+      finishAndGoBack();
+      return;
+    case freeink::UsbMassStorageState::Ejected:
+      UsbSessionTrace::record(UsbSessionTrace::Event::Ejected);
       finishAndGoBack();
       return;
     case freeink::UsbMassStorageState::IoError:
@@ -159,8 +227,17 @@ void UsbFileTransferActivity::loop() {
   }
 
   if (nextState != state) {
+    using Ev = UsbSessionTrace::Event;
+    UsbSessionTrace::record(nextState == State::Connected  ? Ev::Connected
+                            : nextState == State::Accessed ? Ev::Accessed
+                            : nextState == State::Error    ? Ev::IoError
+                                                           : Ev::Waiting);
+    // Connected and Accessed look the same: no redraw, as a refresh runs the panel driver at top
+    // priority on both cores for up to 1.4 s, in the middle of the host's transfer.
+    const bool looksSame = (state == State::Connected || state == State::Accessed) &&
+                           (nextState == State::Connected || nextState == State::Accessed);
     state = nextState;
-    render();
+    if (!looksSame) render();
   }
 #endif
 }
@@ -319,6 +396,7 @@ void UsbFileTransferActivity::requestDisconnect() {
 #if FREEINK_CAP_USB_MSC
   if (!usbSessionStarted || state == State::Disconnecting) return;
 
+  UsbSessionTrace::record(UsbSessionTrace::Event::Cancelled);
   state = State::Disconnecting;
   render();
 

@@ -26,6 +26,9 @@ class UsbFileTransferActivity final : public Activity {
   void loop() override;
   bool preventAutoSleep() override;
 
+  /** The SD card is the host's (a session is up): main-loop services that read or write it pause. */
+  static bool storageInUse() { return storageInUse_; }
+
  private:
   enum class State { Preparing, WaitingForHost, Connected, Accessed, Disconnecting, Error };
 
@@ -37,7 +40,14 @@ class UsbFileTransferActivity final : public Activity {
   bool storageDetached = false;
   bool usbSessionStarted = false;
   bool restartRequested = false;
+  /** The host dropped the drive, and when. A host that re-enumerates, or a USB/IP link rebinding
+   *  the port, unmounts it for a moment: the session ends only if it stays gone. */
+  bool hostGone = false;
+  unsigned long disconnectedSinceMs = 0;
+  static constexpr unsigned long kReconnectGraceMs = 5000;
 #endif
+
+  static inline bool storageInUse_ = false;
 
   void render() const;
   void finishAndGoBack();

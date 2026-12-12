@@ -61,6 +61,10 @@
 #include "system/AudioModule.h"
 #include "system/AudioPlayer.h"
 #endif
+#if FREEINK_CAP_USB_MSC
+#include "activity/network/UsbFileTransferActivity.h"
+#include "system/UsbSessionTrace.h"
+#endif
 #include "system/FontManager.h"
 #include "system/Fonts.h"
 #include "system/Frontlight.h"
@@ -650,6 +654,9 @@ void setup() {
   DeviceRuntime::initialize(gpio);
 
   sdCardAvailable = SdMan.begin();
+#if FREEINK_CAP_USB_MSC
+  UsbSessionTrace::reportPrevious();
+#endif
 
   setupDisplayAndFonts();
 
@@ -753,11 +760,18 @@ void loop() {
 
   const bool inputActivity = bleActivity || gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity();
 #if INX_HAS_AUDIO_MODULE
-  AudioModule::service();
-  AudioPlayer::service();
-  Abs::service();
-  AbsCovers::service();
-  AbsQueue::service();  // queued downloads run in the background, on the charger
+#if FREEINK_CAP_USB_MSC
+  // A USB File Transfer session owns the SD card: the audio services, which read and write it, wait.
+  if (!UsbFileTransferActivity::storageInUse()) {
+#else
+  {
+#endif
+    AudioModule::service();
+    AudioPlayer::service();
+    Abs::service();
+    AbsCovers::service();
+    AbsQueue::service();  // queued downloads run in the background, on the charger
+  }
   // An audiobook keeps playing in the background while reading; queued downloads on the charger.
   const bool audioAwake = AudioPlayer::keepAwake() || AbsQueue::keepAwake();
 #else
@@ -834,7 +848,11 @@ void loop() {
     return;
   }
 
+#if FREEINK_CAP_USB_MSC
+  if (!inputActivity && !UsbFileTransferActivity::storageInUse()) {
+#else
   if (!inputActivity) {
+#endif
     ImageDisplayCache::flushDeferredWrites();
   }
 
