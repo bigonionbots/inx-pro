@@ -138,6 +138,10 @@ std::vector<SettingInfo> buildSystemSettings() {
   settings.push_back(SettingInfo::Action("Language", GroupType::DEVICE_ADVANCED));
   settings.push_back(SettingInfo::Toggle("Turn off statistics", &SystemSetting::disableStatistics,
                                          GroupType::DEVICE_ADVANCED));
+#if INX_HAS_AUDIO_MODULE
+  settings.push_back(SettingInfo::Enum("Read-aloud underline", &SystemSetting::readAloudUnderline,
+                                       {"Sentence", "Word", "Off"}, GroupType::DEVICE_ADVANCED));
+#endif
 
   settings.push_back(SettingInfo::Separator("Buttons", GroupType::BUTTONS));
 #if FREEINK_DEVICE_X4PRO

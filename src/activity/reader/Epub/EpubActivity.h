@@ -8,7 +8,6 @@
 #include <Epub.h>
 #include <Epub/PageWordIndex.h>
 #include <Epub/Section.h>
-
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -24,6 +23,7 @@
 #include "EpubDictionaryUi.h"
 #include "EpubFootnoteBody.h"
 #include "EpubImageViewerUi.h"
+#include "EpubReadAloud.h"
 #include "EpubReadingStats.h"
 #include "GoToPercentUi.h"
 #include "OrientationPickerUi.h"
@@ -65,6 +65,7 @@ class EpubActivity final : public ActivityWithSubactivity {
   friend class ReaderButtonBindings;
   friend class EpubNavigation;
   friend class WordLookup;
+  friend class EpubReadAloud;
 
  public:
   /**
@@ -130,6 +131,8 @@ class EpubActivity final : public ActivityWithSubactivity {
   int cachedSpineIndex = 0;
   int cachedChapterTotalPageCount = 0;
   bool updateRequired = false;
+  /** Counts page renders (and prepared pages shown), so overlays drawn on a page know it was redrawn. */
+  uint32_t pageRenderCount_ = 0;
   int loadingProgress = 0;
   uint32_t pageTurnTraceId_ = 0;
   uint32_t pageTurnTraceStartedAt_ = 0;
@@ -352,6 +355,9 @@ class EpubActivity final : public ActivityWithSubactivity {
   OrientationPickerUi orientationPicker_;
   PresetPickerUi presetPicker_;
   QuickActionsMenuUi quickActionsUi_;
+#if INX_HAS_AUDIO_MODULE
+  EpubReadAloud readAloud_;
+#endif
   GoToPercentUi goToPercentUi_;
   ReaderButtonBindings btnBindings_;
 

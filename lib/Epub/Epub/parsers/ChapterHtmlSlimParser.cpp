@@ -1199,12 +1199,17 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
     startNewTextBlock(fallbackStyle);
   }
 
+  const size_t wordsBefore = currentTextBlock->size();
   currentTextBlock->addWord(partWordBuffer, fontStyle, smallCapsActive, underlineActive, nextWordJoinsPrevious,
                             verticalAlign,
                             static_cast<int16_t>(std::max<int>(
                                 std::numeric_limits<int16_t>::min(),
                                 std::min<int>(std::numeric_limits<int16_t>::max(), currentInlineXOffsetPx))),
                             footnoteActive ? currentFootnoteTarget : std::string());
+  if (!pendingAnchors_.empty() && currentTextBlock->size() > wordsBefore) {
+    currentTextBlock->setLastWordAnchors(std::move(pendingAnchors_));
+    pendingAnchors_.clear();
+  }
   nextWordJoinsPrevious = false;
   partWordBufferIndex = 0;
 }
@@ -2145,6 +2150,10 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
   std::string styleAttr;
   std::string tagLower;
   extractSelectorAttributes(name, atts, tagLower, classAttr, idAttr, styleAttr);
+  if (self->collectAnchors_ && !idAttr.empty()) {
+    if (!self->pendingAnchors_.empty()) self->pendingAnchors_.push_back(' ');
+    self->pendingAnchors_ += idAttr;
+  }
   const bool applyCssTextLayout = self->shouldApplyCssTextLayout(tagLower);
 
 
@@ -2795,6 +2804,22 @@ void ChapterHtmlSlimParser::addLineToPage(TextBlock&& line) {
 
   if (!currentPage) currentPage.reset(new Page());
 
+  if (collectAnchors_) {
+    // The page being filled is the one after those completed so far; the line becomes its next element.
+    const std::string ids = line.takeAnchors();
+    const auto element = static_cast<uint16_t>(currentPage->elements.size());
+    for (size_t start = 0; start < ids.size();) {
+      size_t end = ids.find(' ', start);
+      if (end == std::string::npos) end = ids.size();
+      const size_t mark = ids.find('\x1F', start);
+      if (mark != std::string::npos && mark < end && mark > start) {
+        const auto word = static_cast<uint16_t>(std::strtoul(ids.c_str() + mark + 1, nullptr, 10));
+        anchors_.push_back(Anchor{ids.substr(start, mark - start), completedPages_, element, word});
+      }
+      start = end + 1;
+    }
+  }
+
   if (!currentPage->elements.empty() && currentPage->elements.back()->getTag() == TAG_PageDropCap &&
       line.getWordCount() > 0) {
     auto* dropCap = static_cast<PageDropCap*>(currentPage->elements.back().get());
@@ -2871,6 +2896,7 @@ void ChapterHtmlSlimParser::completeCurrentPage() {
 
   currentPage->trimElementStorage();
   completePageFn(std::move(currentPage));
+  ++completedPages_;
   for (auto& scope : cssBorderBoxStack) {
     scope.elem = nullptr;
   }

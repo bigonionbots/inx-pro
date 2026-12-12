@@ -248,11 +248,6 @@ class SystemSetting {
     PICCO_TOGGLE_MODE_COUNT
   };
 
-
-
-
-
-
   enum READER_BUTTON_ACTION {
     BTN_ACTION_NONE = 0,
     BTN_ACTION_PAGE_NEXT,
@@ -273,6 +268,7 @@ class SystemSetting {
     BTN_ACTION_GO_TO_PERCENT,
     BTN_ACTION_TOGGLE_LIGHT,
     BTN_ACTION_EXIT,
+    BTN_ACTION_READ_ALOUD,  ///< read-aloud books: play / pause the narration (EpubReadAloud.h)
     READER_BUTTON_ACTION_COUNT
   };
 
@@ -451,6 +447,16 @@ class SystemSetting {
 
   /** Audiobookshelf: start queued downloads again when a charger is plugged in (INX_HAS_AUDIO_MODULE). */
   uint8_t autoResumeDownloadsOnCharge = 1;
+
+  /** Read-aloud books (INX_HAS_AUDIO_MODULE): underline the sentence being read, the word (estimated:
+   *  the books time sentences, not words), or nothing. */
+  enum READ_ALOUD_UNDERLINE : uint8_t {
+    READ_ALOUD_UNDERLINE_SENTENCE = 0,
+    READ_ALOUD_UNDERLINE_WORD,
+    READ_ALOUD_UNDERLINE_OFF,
+    READ_ALOUD_UNDERLINE_COUNT
+  };
+  uint8_t readAloudUnderline = READ_ALOUD_UNDERLINE_SENTENCE;
 
   /** Book image quality (READER_IMAGE_QUALITY): 0=Low(1-bit), 1=Medium(fast 2-bit grayscale),
    *  2=High(quality 2-bit grayscale with text preserved). */

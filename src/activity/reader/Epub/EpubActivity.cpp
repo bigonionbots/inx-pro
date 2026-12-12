@@ -1912,6 +1912,9 @@ void EpubActivity::onExit() {
   internalLinkBackLastPageNumber_ = -1;
   ScreenComponents::resetPageHeaderBackButton();
   invalidatePreparedPage();
+#if INX_HAS_AUDIO_MODULE
+  readAloud_.exit(*this);
+#endif
   const bool clearImagePageOnExit = lastPageHadImages && lastPageHadHighQualityImage;
 
 
@@ -2302,6 +2305,12 @@ void EpubActivity::loop() {
     lastAutoPageTurnTime = millis();
     return;
   }
+
+#if INX_HAS_AUDIO_MODULE
+  if (readAloud_.tick(*this)) {
+    return;
+  }
+#endif
 
   if (bookSettings.pageAutoTurnSeconds > 0 && (!navigation_ || !navigation_->isTocOpen()) && !settingsDrawerVisible) {
     if (lastAutoPageTurnTime == 0) {
@@ -2696,6 +2705,7 @@ bool EpubActivity::presentPreparedForwardPage() {
   const uint32_t traceId = pageTurnTraceId_;
   const unsigned long traceStart = pageTurnTraceStartedAt_;
   section->currentPage = presented.pageIndex;
+  ++pageRenderCount_;
   const HalDisplay::RefreshMode turnRefresh =
       lastPageHadHighQualityImage
           ? ((FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_MURPHY_M4) ? HalDisplay::FULL_REFRESH
@@ -3074,6 +3084,7 @@ void EpubActivity::renderScreen(const bool clearFramebuffer) {
   }
 
   invalidatePreparedPage();
+  ++pageRenderCount_;
   if (!epub) return;
 
   int totalSpine = epub->getSpineItemsCount();

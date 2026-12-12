@@ -80,6 +80,30 @@ class ProgressiveXmlSink final : public Print {
   size_t expected_ = 0;
   size_t written_ = 0;
 };
+constexpr uint32_t ANCHORS_MAGIC = 0x32434e41;  // "ANC2": page, element and word
+constexpr uint32_t ANCHOR_RECORD_BYTES = 10;
+
+std::string anchorsPath(const std::string& cachePath, const int spineIndex) {
+  return cachePath + "/sections/" + std::to_string(spineIndex) + ".anc";
+}
+
+#if INX_HAS_AUDIO_MODULE
+/** Writes where each element id of a read-aloud book's section starts (Section::loadAnchors()). */
+void writeAnchors(const std::string& path, const ChapterHtmlSlimParser& parser) {
+  FsFile anchors;
+  if (!SdMan.openFileForWrite("SCT", path, anchors)) return;
+  const auto& entries = parser.anchors();
+  serialization::writePod(anchors, ANCHORS_MAGIC);
+  serialization::writePod(anchors, static_cast<uint32_t>(entries.size()));
+  for (const auto& entry : entries) {
+    serialization::writePod(anchors, Section::anchorHash(entry.id.data(), entry.id.size()));
+    serialization::writePod(anchors, entry.page);
+    serialization::writePod(anchors, entry.element);
+    serialization::writePod(anchors, entry.word);
+  }
+  anchors.close();
+}
+#endif
 }
 
 Section::Section(const std::shared_ptr<Epub>& epubIn, const int spineIndexIn, GfxRenderer& rendererIn)
@@ -231,6 +255,22 @@ bool Section::loadSectionFile(const int fontId, const float lineCompression, con
   clearPageCache();
 
   if (epub) Hyphenator::setPreferredLanguage(epub->getLanguage());
+
+#if INX_HAS_AUDIO_MODULE
+  // A read-aloud book's sections also record where each sentence is: rebuild one laid out without.
+  if (epub && epub->hasMediaOverlays()) {
+    FsFile anchors;
+    uint32_t magic = 0;
+    if (SdMan.openFileForRead("SCT", anchorsPath(epub->getCachePath(), spineIndex), anchors)) {
+      serialization::readPod(anchors, magic);
+      anchors.close();
+    }
+    if (magic != ANCHORS_MAGIC) {
+      clearCache();
+      return false;
+    }
+  }
+#endif
 
   if (!SdMan.openFileForRead("SCT", filePath, file)) return false;
 
@@ -506,6 +546,12 @@ bool Section::createSectionFile(const int fontId, const int headerFontId, const 
       warmImageDisplayCache, warmImageRenderMode, warmImageQuality, warmImageYOffset, popupFn);
 
   visitor.internalPath = localPath;
+#if INX_HAS_AUDIO_MODULE
+  const bool collectAnchors = epub->hasMediaOverlays();
+  visitor.setCollectAnchors(collectAnchors);
+  const std::string anchorsFile = anchorsPath(epub->getCachePath(), spineIndex);
+  SdMan.remove(anchorsFile.c_str());
+#endif
 
   Hyphenator::setPreferredLanguage(epub->getLanguage());
 
@@ -578,6 +624,12 @@ bool Section::createSectionFile(const int fontId, const int headerFontId, const 
     serialization::writePod(file, lutOffset);
     file.close();
   }
+#if INX_HAS_AUDIO_MODULE
+  if (collectAnchors) {
+    EpubImagePrefetch::IoLock ioLock;
+    writeAnchors(anchorsFile, visitor);
+  }
+#endif
   epub->flushImageMetadata();
   return true;
 }
@@ -630,6 +682,10 @@ bool Section::beginProgressiveSectionFile(const int fontId, const int headerFont
       [this](std::unique_ptr<Page> page) { onPageComplete(std::move(page), nullptr); }, false,
       ImageRenderMode::OneBit, false, 0, nullptr));
   progressiveParser_->internalPath = localPath;
+#if INX_HAS_AUDIO_MODULE
+  // A read-aloud book's sections record where each sentence starts (written when this publishes).
+  progressiveParser_->setCollectAnchors(epub->hasMediaOverlays());
+#endif
   Hyphenator::setPreferredLanguage(epub->getLanguage());
   if (!progressiveParser_->beginParse(skipImages)) {
     progressiveParser_.reset();
@@ -782,6 +838,9 @@ bool Section::pumpProgressive(const uint32_t budgetMs) {
                       static_cast<unsigned>(pageCount));
     return fail();
   }
+#if INX_HAS_AUDIO_MODULE
+  if (epub->hasMediaOverlays()) writeAnchors(anchorsPath(epub->getCachePath(), spineIndex), *progressiveParser_);
+#endif
   if (hadOld && SdMan.exists(backupPath.c_str()) && !SdMan.remove(backupPath.c_str())) {
 
 
@@ -886,6 +945,31 @@ bool Section::preloadPage(const int pageIndex) { return loadPage(pageIndex) != n
  *
  * @return true if file was successfully removed or didn't exist, false on error
  */
+bool Section::loadAnchors(const std::string& cachePath, const int spineIndex, std::vector<Anchor>& out) {
+  out.clear();
+  FsFile in;
+  if (!SdMan.openFileForRead("SCT", anchorsPath(cachePath, spineIndex), in)) return false;
+  uint32_t magic = 0;
+  uint32_t count = 0;
+  serialization::readPod(in, magic);
+  serialization::readPod(in, count);
+  if (magic != ANCHORS_MAGIC || count > in.fileSize() / ANCHOR_RECORD_BYTES) {
+    in.close();
+    return false;
+  }
+  out.reserve(count);
+  for (uint32_t i = 0; i < count; ++i) {
+    Anchor anchor{};
+    serialization::readPod(in, anchor.hash);
+    serialization::readPod(in, anchor.page);
+    serialization::readPod(in, anchor.element);
+    serialization::readPod(in, anchor.word);
+    out.push_back(anchor);
+  }
+  in.close();
+  return true;
+}
+
 bool Section::clearCache() const {
   EpubImagePrefetch::IoLock ioLock;
   if (SdMan.exists(filePath.c_str())) {

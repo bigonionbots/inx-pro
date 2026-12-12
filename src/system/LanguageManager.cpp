@@ -35,8 +35,6 @@ struct FallbackKey {
   const char* key;
 };
 
-
-
 constexpr FallbackKey kFallbackKeys[] = {
     {"Home", "nav.home"},
     {"Library", "nav.library"},
@@ -717,6 +715,7 @@ constexpr FallbackKey kFallbackKeys[] = {
     {"Go to Percent", "reader_action.go_to_percent"},
     {"Toggle Light", "reader_action.toggle_light"},
     {"Light On/Off", "settings.light_on_off"},
+    {"Read Aloud", "reader_action.read_aloud"},
     {"Off", "value.off"},
     {"1 page", "value.1_page"},
     {"5 pages", "value.5_pages"},

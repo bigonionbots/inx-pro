@@ -222,6 +222,20 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
   if (hasFootnoteLinks_) {
     wordFootnoteTargets.push_back(std::move(footnoteTarget));
   }
+  if (hasAnchors_) {
+    wordAnchors.emplace_back();
+  }
+}
+
+void ParsedText::setLastWordAnchors(std::string ids) {
+  if (words.empty() || ids.empty()) return;
+  if (!hasAnchors_) {
+    wordAnchors.assign(words.size(), std::string());
+    hasAnchors_ = true;
+  }
+  std::string& last = wordAnchors.back();
+  if (!last.empty()) last.push_back(' ');
+  last += ids;
 }
 
 void ParsedText::addImage(std::string cachePath, const uint16_t displayW, const uint16_t displayH) {
@@ -243,6 +257,9 @@ void ParsedText::addImage(std::string cachePath, const uint16_t displayW, const 
   wordJoinPrevious.push_back(0);
   if (hasFootnoteLinks_) {
     wordFootnoteTargets.emplace_back();
+  }
+  if (hasAnchors_) {
+    wordAnchors.emplace_back();
   }
   wordImagePaths.push_back(std::move(cachePath));
   wordImageW.push_back(displayW);
@@ -717,6 +734,10 @@ bool ParsedText::hyphenateWordAtIndex(const size_t wordIndex, const int availabl
   if (blockHasFootnoteLinks) {
     wordFootnoteTargets.insert(std::next(footnoteIt), *footnoteIt);
   }
+  if (hasAnchors_) {
+    // The remainder of a split word starts no element: ids stay with the word's first part.
+    wordAnchors.insert(wordAnchors.begin() + static_cast<std::ptrdiff_t>(wordIndex) + 1, std::string());
+  }
 
   wordWidths[wordIndex] = static_cast<uint16_t>(chosenWidth);
   const uint16_t remainderWidth = measureWordWidth(renderer, fontId, remainder, style, remainderBionic, smallCaps);
@@ -877,9 +898,31 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
     lineWordFootnoteTargets = moveListPrefixToVector(wordFootnoteTargets, lineWordCount);
   }
 
-  processLine(TextBlock(std::move(lineWords), std::move(lineXPos), std::move(lineWordStyles), bionicDefault,
-                        std::move(lineBionicPrefixBytes), smallCapsDefault, std::move(lineWordSmallCaps), style,
-                        underlineDefault, std::move(lineWordUnderline), verticalAlignDefault,
-                        std::move(lineWordVerticalAlign), std::move(lineWordImagePaths), std::move(lineWordImageW),
-                        std::move(lineWordImageH), std::move(lineWordFootnoteTargets)));
+  // "id\x1Fword" for each id starting on the line, space-separated (see TextBlock::setAnchors()).
+  std::string lineAnchors;
+  if (hasAnchors_) {
+    const std::vector<std::string> lineIds = moveListPrefixToVector(wordAnchors, lineWordCount);
+    for (size_t word = 0; word < lineIds.size(); ++word) {
+      const std::string& ids = lineIds[word];
+      for (size_t start = 0; start < ids.size();) {
+        size_t end = ids.find(' ', start);
+        if (end == std::string::npos) end = ids.size();
+        if (end > start) {
+          if (!lineAnchors.empty()) lineAnchors.push_back(' ');
+          lineAnchors.append(ids, start, end - start);
+          lineAnchors.push_back('\x1F');
+          lineAnchors += std::to_string(word);
+        }
+        start = end + 1;
+      }
+    }
+  }
+
+  TextBlock line(std::move(lineWords), std::move(lineXPos), std::move(lineWordStyles), bionicDefault,
+                 std::move(lineBionicPrefixBytes), smallCapsDefault, std::move(lineWordSmallCaps), style,
+                 underlineDefault, std::move(lineWordUnderline), verticalAlignDefault, std::move(lineWordVerticalAlign),
+                 std::move(lineWordImagePaths), std::move(lineWordImageW), std::move(lineWordImageH),
+                 std::move(lineWordFootnoteTargets));
+  if (!lineAnchors.empty()) line.setAnchors(std::move(lineAnchors));
+  processLine(std::move(line));
 }
