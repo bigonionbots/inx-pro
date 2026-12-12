@@ -47,6 +47,28 @@ uint8_t weekdayFromCalendarDate(const uint16_t year, const uint8_t month, const 
 
 }  // namespace
 
+namespace {
+/**
+ * Holding the AI button (BOOT, GPIO61) for RESET_HOLD_MS restarts the device, even when the main
+ * loop is stuck: this task reads the pin directly (no I2C, no input code) and needs nothing else to
+ * run. Nothing else holds that button anywhere near this long.
+ */
+constexpr uint32_t RESET_HOLD_MS = 10000;
+void resetWatchTask(void*) {
+  constexpr uint32_t POLL_MS = 100;
+  uint32_t heldMs = 0;
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+    heldMs = gpio_get_level(GPIO_NUM_61) == 0 ? heldMs + POLL_MS : 0;
+    if (heldMs >= RESET_HOLD_MS) {
+      INX_SERIAL.printf("[METALIO] AI button held %lu s: restarting\n",
+                        static_cast<unsigned long>(RESET_HOLD_MS / 1000));
+      esp_restart();
+    }
+  }
+}
+}  // namespace
+
 void HalGPIO::begin() {
   INX_SERIAL.begin(115200);
   INX_SERIAL.printf("[METALIO][BOOT] reset_reason=%d\n", static_cast<int>(esp_reset_reason()));
@@ -61,6 +83,7 @@ void HalGPIO::begin() {
   BoardConfig::holdPowerRails();
 
   inputMgr.begin();
+  xTaskCreatePinnedToCore(resetWatchTask, "reset_watch", 2048, nullptr, configMAX_PRIORITIES - 2, nullptr, 0);
 #if METALIO_AUDIO_SELFTEST
   metalio_audio::startSelfTest();
 #endif

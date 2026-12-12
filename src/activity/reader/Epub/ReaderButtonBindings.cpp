@@ -7,6 +7,7 @@
 
 #include <Arduino.h>
 #include <GfxRenderer.h>
+#include <esp_system.h>
 
 #include <algorithm>
 
@@ -311,6 +312,12 @@ void ReaderButtonBindings::dispatch(EpubActivity& act, const uint8_t action) {
     case SystemSetting::BTN_ACTION_EXIT:
       act.endPageTimer();
       act.onGoBack();
+      break;
+    case SystemSetting::BTN_ACTION_RESTART:
+      act.endPageTimer();
+      INX_SERIAL.printf("[%lu] [READER] Restart Device action\n", millis());
+      delay(50);
+      esp_restart();
       break;
     case SystemSetting::BTN_ACTION_ANNOTATE:
       act.pauseReadingStats();

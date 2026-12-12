@@ -716,6 +716,7 @@ constexpr FallbackKey kFallbackKeys[] = {
     {"Toggle Light", "reader_action.toggle_light"},
     {"Light On/Off", "settings.light_on_off"},
     {"Read Aloud", "reader_action.read_aloud"},
+    {"Restart Device", "reader_action.restart"},
     {"Off", "value.off"},
     {"1 page", "value.1_page"},
     {"5 pages", "value.5_pages"},

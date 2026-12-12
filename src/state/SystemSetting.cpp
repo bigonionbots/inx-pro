@@ -270,7 +270,8 @@ const char* SystemSetting::readerButtonActionLabel(const uint8_t action) {
                                         "Go to Percent",
                                         "Toggle Light",
                                         "Exit",
-                                        "Read Aloud"};
+                                        "Read Aloud",
+                                        "Restart Device"};
   if (action >= SystemSetting::READER_BUTTON_ACTION_COUNT) {
     return "None";
   }

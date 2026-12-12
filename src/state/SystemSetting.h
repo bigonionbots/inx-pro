@@ -269,6 +269,7 @@ class SystemSetting {
     BTN_ACTION_TOGGLE_LIGHT,
     BTN_ACTION_EXIT,
     BTN_ACTION_READ_ALOUD,  ///< read-aloud books: play / pause the narration (EpubReadAloud.h)
+    BTN_ACTION_RESTART,     ///< restarts the device (esp_restart)
     READER_BUTTON_ACTION_COUNT
   };
 
