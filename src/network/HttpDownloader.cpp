@@ -11,6 +11,7 @@
 
 #include <cstring>
 #include <memory>
+#include <new>
 #include <string>
 
 #include "state/SystemSetting.h"
@@ -37,15 +38,13 @@ extern "C" {
 extern esp_err_t esp_crt_bundle_attach(void* conf);
 }
 
+namespace {
+constexpr int kMaxRedirects = 5;
+constexpr int kReadChunk = 4096;
+}  // namespace
+
 struct FetchCtx {
   Stream* stream;
-};
-
-struct DownloadCtx {
-  FsFile* file;
-  HttpDownloader::ProgressCallback progress;
-  size_t downloaded;
-  size_t total;
 };
 
 /** esp_http_client event handler that writes received body data to a FetchCtx's stream. */
@@ -54,32 +53,6 @@ static esp_err_t fetchEventHandler(esp_http_client_event_t* event) {
     auto* ctx = static_cast<FetchCtx*>(event->user_data);
     if (ctx && ctx->stream) {
       ctx->stream->write(static_cast<const uint8_t*>(event->data), event->data_len);
-    }
-  }
-  return ESP_OK;
-}
-
-/** esp_http_client event handler that tracks Content-Length and writes received body data to a DownloadCtx's file. */
-static esp_err_t downloadEventHandler(esp_http_client_event_t* event) {
-  if (event->event_id == HTTP_EVENT_ON_HEADER && event->header_key && event->header_value) {
-    if (strcmp(event->header_key, "Content-Length") == 0) {
-      auto* ctx = static_cast<DownloadCtx*>(event->user_data);
-      if (ctx) {
-        ctx->total = atol(event->header_value);
-      }
-    }
-  }
-  if (event->event_id == HTTP_EVENT_ON_DATA && event->data && event->data_len > 0) {
-    auto* ctx = static_cast<DownloadCtx*>(event->user_data);
-    if (ctx && ctx->file) {
-      const size_t written = ctx->file->write(event->data, event->data_len);
-      if (written != static_cast<size_t>(event->data_len)) {
-        return ESP_FAIL;
-      }
-      ctx->downloaded += written;
-      if (ctx->progress && ctx->total > 0) {
-        ctx->progress(ctx->downloaded, ctx->total);
-      }
     }
   }
   return ESP_OK;
@@ -176,7 +149,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
 /** Download a file to the SD card using the given basic-auth credentials. */
 HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& url, const std::string& destPath,
                                                              const std::string& username, const std::string& password,
-                                                             ProgressCallback progress) {
+                                                             ProgressCallback progress, const volatile bool* cancel) {
   INX_SERIAL.printf("[%lu] [HTTP] Downloading: %s\n", millis(), url.c_str());
   INX_SERIAL.printf("[%lu] [HTTP] Destination: %s\n", millis(), destPath.c_str());
 
@@ -194,16 +167,18 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   (void)username;
   (void)password;
   (void)progress;
+  (void)cancel;
   file.close();
   INX_SERIAL.printf("[%lu] [HTTP] Simulator does not support HTTP downloads\n", millis());
   return HTTP_ERROR;
 
 #else
-  DownloadCtx dctx = {&file, progress, 0, 0};
+  // The response is read in a loop here rather than through esp_http_client_perform(), so a
+  // cancel stops the download between reads: perform() cannot be stopped part-way (its data
+  // callback's return value is ignored). Callers hold the SD lock throughout, so the task
+  // must get to return; killing it instead leaves the lock held for good.
   esp_http_client_config_t cfg = {};
   cfg.url = url.c_str();
-  cfg.event_handler = downloadEventHandler;
-  cfg.user_data = &dctx;
   cfg.timeout_ms = 15000;
   cfg.crt_bundle_attach = esp_crt_bundle_attach;
   cfg.keep_alive_enable = false;
@@ -226,35 +201,78 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     esp_http_client_set_header(client, "Authorization", ("Basic " + encoded).c_str());
   }
 
-  esp_err_t err = esp_http_client_perform(client);
-  if (err != ESP_OK) {
-    INX_SERIAL.printf("[%lu] [HTTP] perform failed: %s\n", millis(), esp_err_to_name(err));
-    esp_http_client_cleanup(client);
-    file.close();
-    SdMan.remove(destPath.c_str());
-    return HTTP_ERROR;
+  const auto cancelled = [cancel]() { return cancel != nullptr && *cancel; };
+  DownloadError result = OK;
+  int status = 0;
+  int64_t total = 0;
+  for (int redirects = 0;; ++redirects) {
+    if (cancelled()) {
+      result = ABORTED;
+      break;
+    }
+    const esp_err_t err = esp_http_client_open(client, 0);
+    if (err != ESP_OK) {
+      INX_SERIAL.printf("[%lu] [HTTP] open failed: %s\n", millis(), esp_err_to_name(err));
+      result = HTTP_ERROR;
+      break;
+    }
+    total = esp_http_client_fetch_headers(client);
+    status = esp_http_client_get_status_code(client);
+    const bool redirect = status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+    if (!redirect || redirects >= kMaxRedirects) break;
+    esp_http_client_set_redirection(client);
+    esp_http_client_close(client);
   }
-
-  int status = esp_http_client_get_status_code(client);
-  if (status != 200) {
+  if (result == OK && status != 200) {
     INX_SERIAL.printf("[%lu] [HTTP] Download failed with HTTP %d\n", millis(), status);
-    esp_http_client_cleanup(client);
-    file.close();
-    SdMan.remove(destPath.c_str());
-    return HTTP_ERROR;
+    result = HTTP_ERROR;
   }
 
-  file.close();
+  size_t downloaded = 0;
+  if (result == OK) {
+    std::unique_ptr<char[]> buffer(new (std::nothrow) char[kReadChunk]);
+    if (!buffer) result = HTTP_ERROR;
+    while (result == OK) {
+      if (cancelled()) {
+        result = ABORTED;
+        break;
+      }
+      const int got = esp_http_client_read(client, buffer.get(), kReadChunk);
+      if (got < 0) {
+        INX_SERIAL.printf("[%lu] [HTTP] read failed: %s\n", millis(),
+                          got == -ESP_ERR_HTTP_EAGAIN ? "timed out" : esp_err_to_name(got));
+        result = HTTP_ERROR;
+        break;
+      }
+      if (got == 0) break;
+      if (file.write(reinterpret_cast<const uint8_t*>(buffer.get()), got) != static_cast<size_t>(got)) {
+        INX_SERIAL.printf("[%lu] [HTTP] SD write failed\n", millis());
+        result = FILE_ERROR;
+        break;
+      }
+      downloaded += static_cast<size_t>(got);
+      if (progress && total > 0) progress(downloaded, static_cast<size_t>(total));
+    }
+  }
+  if (result == OK && total > 0 && downloaded != static_cast<size_t>(total)) {
+    INX_SERIAL.printf("[%lu] [HTTP] Size mismatch: got %zu, expected %lld\n", millis(), downloaded,
+                      static_cast<long long>(total));
+    result = HTTP_ERROR;
+  }
+  if (result == OK && total <= 0 && !esp_http_client_is_complete_data_received(client)) {
+    INX_SERIAL.printf("[%lu] [HTTP] Download ended early after %zu bytes\n", millis(), downloaded);
+    result = HTTP_ERROR;
+  }
+
+  esp_http_client_close(client);
   esp_http_client_cleanup(client);
-
-  INX_SERIAL.printf("[%lu] [HTTP] Downloaded %zu bytes\n", millis(), dctx.downloaded);
-
-  if (dctx.total > 0 && dctx.downloaded != dctx.total) {
-    INX_SERIAL.printf("[%lu] [HTTP] Size mismatch: got %zu, expected %zu\n", millis(), dctx.downloaded, dctx.total);
+  file.close();
+  if (result != OK) {
     SdMan.remove(destPath.c_str());
-    return HTTP_ERROR;
+    if (result == ABORTED) INX_SERIAL.printf("[%lu] [HTTP] Download cancelled after %zu bytes\n", millis(), downloaded);
+    return result;
   }
-
+  INX_SERIAL.printf("[%lu] [HTTP] Downloaded %zu bytes\n", millis(), downloaded);
   return OK;
 #endif
 }

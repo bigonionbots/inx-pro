@@ -62,10 +62,13 @@ class HttpDownloader {
    * @param username Basic-auth username
    * @param password Basic-auth password
    * @param progress Optional progress callback
+   * @param cancel Optional flag another task sets to stop the download between reads; the
+   *               partial file is removed and ABORTED returned
    * @return DownloadError indicating success or failure type
    */
   static DownloadError downloadToFile(const std::string& url, const std::string& destPath, const std::string& username,
-                                      const std::string& password, ProgressCallback progress = nullptr);
+                                      const std::string& password, ProgressCallback progress = nullptr,
+                                      const volatile bool* cancel = nullptr);
 
  private:
   static constexpr size_t DOWNLOAD_CHUNK_SIZE = 1024;

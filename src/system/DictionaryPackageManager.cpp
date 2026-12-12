@@ -224,7 +224,8 @@ bool DictionaryPackageManager::isInstalled(const Package& package) {
          SdMan.exists((path + "/dictionary.dict").c_str());
 }
 
-bool DictionaryPackageManager::install(const Package& package, std::string& error, ProgressCallback progress) {
+bool DictionaryPackageManager::install(const Package& package, std::string& error, ProgressCallback progress,
+                                       const volatile bool* cancel) {
   error.clear();
   if (!isSafeFolder(package.folder) || package.url.empty()) {
     error = "Invalid dictionary package";
@@ -237,8 +238,10 @@ bool DictionaryPackageManager::install(const Package& package, std::string& erro
 
   SdIoMutex::Lock ioLock;
   SdMan.mkdir("/.system");
-  if (HttpDownloader::downloadToFile(package.url, kDownloadPath, "", "", progress) != HttpDownloader::OK) {
-    error = "Dictionary download failed";
+  const HttpDownloader::DownloadError downloaded =
+      HttpDownloader::downloadToFile(package.url, kDownloadPath, "", "", progress, cancel);
+  if (downloaded != HttpDownloader::OK) {
+    error = downloaded == HttpDownloader::ABORTED ? "Cancelled" : "Dictionary download failed";
     return false;
   }
   const bool installed = installArchiveLocked(kDownloadPath, package.folder, error);

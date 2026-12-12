@@ -18,7 +18,9 @@ class DictionaryPackageManager {
   using ProgressCallback = std::function<void(size_t downloaded, size_t total)>;
 
   static bool fetchAvailable(std::vector<Package>& packages, std::string& error);
-  static bool install(const Package& package, std::string& error, ProgressCallback progress = nullptr);
+  /** `cancel`: set by another task to stop the download; install() then fails with "Cancelled". */
+  static bool install(const Package& package, std::string& error, ProgressCallback progress = nullptr,
+                      const volatile bool* cancel = nullptr);
   static bool remove(const Package& package, std::string& error);
   static bool isInstalled(const Package& package);
 

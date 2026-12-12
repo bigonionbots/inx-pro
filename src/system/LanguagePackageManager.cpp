@@ -247,7 +247,8 @@ bool LanguagePackageManager::isInstalled(const Package& package) {
   return true;
 }
 
-bool LanguagePackageManager::install(const Package& package, std::string& error, ProgressCallback progress) {
+bool LanguagePackageManager::install(const Package& package, std::string& error, ProgressCallback progress,
+                                     const volatile bool* cancel) {
   error.clear();
   if (!isSafeLanguageCode(package.code) || package.url.empty()) {
     error = "Invalid language package";
@@ -264,8 +265,10 @@ bool LanguagePackageManager::install(const Package& package, std::string& error,
 
   SdIoMutex::Lock ioLock;
   SdMan.mkdir("/.system");
-  if (HttpDownloader::downloadToFile(package.url, kDownloadPath, "", "", progress) != HttpDownloader::OK) {
-    error = "Language download failed";
+  const HttpDownloader::DownloadError downloaded =
+      HttpDownloader::downloadToFile(package.url, kDownloadPath, "", "", progress, cancel);
+  if (downloaded != HttpDownloader::OK) {
+    error = downloaded == HttpDownloader::ABORTED ? "Cancelled" : "Language download failed";
     return false;
   }
 

@@ -143,7 +143,7 @@ bool FontPackageManager::isInstalled(const Package& package) {
 }
 
 bool FontPackageManager::install(const Package& package, std::string& error, ProgressCallback progress,
-                                 const bool rescanFonts) {
+                                 const bool rescanFonts, const volatile bool* cancel) {
   error.clear();
   if (package.url.empty()) {
     error = "Invalid font package";
@@ -160,8 +160,10 @@ bool FontPackageManager::install(const Package& package, std::string& error, Pro
 
   SdIoMutex::Lock ioLock;
   SdMan.mkdir("/.system");
-  if (HttpDownloader::downloadToFile(package.url, kDownloadPath, "", "", progress) != HttpDownloader::OK) {
-    error = "Font download failed";
+  const HttpDownloader::DownloadError downloaded =
+      HttpDownloader::downloadToFile(package.url, kDownloadPath, "", "", progress, cancel);
+  if (downloaded != HttpDownloader::OK) {
+    error = downloaded == HttpDownloader::ABORTED ? "Cancelled" : "Font download failed";
     return false;
   }
 

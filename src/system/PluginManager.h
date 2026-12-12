@@ -49,7 +49,9 @@ class PluginManager {
   using LuaArgumentPusher = std::function<void(lua_State* state)>;
 
   static bool fetchAvailable(std::vector<Package>& packages, std::string& error);
-  static bool install(const Package& package, std::string& error, ProgressCallback progress = nullptr);
+  /** `cancel`: set by another task to stop the download; install() then fails with "Cancelled". */
+  static bool install(const Package& package, std::string& error, ProgressCallback progress = nullptr,
+                      const volatile bool* cancel = nullptr);
   static bool installArchive(const std::string& archivePath, const std::string& id, std::string& error);
   static bool remove(const Package& package, std::string& error);
   static bool isInstalled(const Package& package);

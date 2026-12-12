@@ -841,7 +841,8 @@ bool PluginManager::findWebPlugin(std::string& id, std::string& page, std::strin
   return true;
 }
 
-bool PluginManager::install(const Package& package, std::string& error, ProgressCallback progress) {
+bool PluginManager::install(const Package& package, std::string& error, ProgressCallback progress,
+                            const volatile bool* cancel) {
   error.clear();
   if (!safeId(package.id) || package.url.empty() || !SdMan.ready()) {
     error = !SdMan.ready() ? "SD card is not ready" : "Invalid plugin package";
@@ -849,8 +850,10 @@ bool PluginManager::install(const Package& package, std::string& error, Progress
   }
   SdIoMutex::Lock ioLock;
   SdMan.mkdir("/.system");
-  if (HttpDownloader::downloadToFile(package.url, kDownloadPath, "", "", progress) != HttpDownloader::OK) {
-    error = "Plugin download failed";
+  const HttpDownloader::DownloadError downloaded =
+      HttpDownloader::downloadToFile(package.url, kDownloadPath, "", "", progress, cancel);
+  if (downloaded != HttpDownloader::OK) {
+    error = downloaded == HttpDownloader::ABORTED ? "Cancelled" : "Plugin download failed";
     SdMan.remove(kDownloadPath);
     return false;
   }

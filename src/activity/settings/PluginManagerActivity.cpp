@@ -52,17 +52,20 @@ void PluginManagerActivity::onEnter() {
 
 void PluginManagerActivity::onExit() {
   shuttingDown_ = true;
-  const unsigned long started = millis();
-  while (workerTask_ && millis() - started < 1500) vTaskDelay(pdMS_TO_TICKS(10));
+  // Let the worker and display tasks finish and delete themselves. Deleting them from here
+  // could stop one inside a held lock (the SD lock the install keeps for its whole download,
+  // the HTTP client's, the panel's) and freeze every later screen. The install stops at its
+  // next read once it sees shuttingDown_, so this waits at most one network timeout.
+  const unsigned long start = millis();
+  bool logged = false;
+  while (workerTask_ || displayTask_) {
+    if (!logged && millis() - start > 2000) {
+      INX_SERIAL.printf("[%lu] [PKG] waiting for the install to stop\n", millis());
+      logged = true;
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
   ActivityWithSubactivity::onExit();
-  if (workerTask_) {
-    vTaskDeleteWithCaps(workerTask_);
-    workerTask_ = nullptr;
-  }
-  if (displayTask_) {
-    vTaskDeleteWithCaps(displayTask_);
-    displayTask_ = nullptr;
-  }
   if (renderingMutex_) {
     vSemaphoreDelete(renderingMutex_);
     renderingMutex_ = nullptr;
@@ -165,17 +168,19 @@ void PluginManagerActivity::displayTaskTrampoline(void* param) {
   std::string error;
   bool installed = false;
   if (!packages_.empty()) {
-    installed = PluginManager::install(packages_[std::min(selectedPackage_, packages_.size() - 1)], error,
-                                       [this](const size_t downloaded, const size_t total) {
-      downloaded_ = downloaded;
-      total_ = total;
-      if (total > 0 && downloaded >= total) installing_ = true;
-      const int percent = total > 0 ? static_cast<int>((downloaded * 100) / total) : 0;
-      if (percent != lastPercent_) {
-        lastPercent_ = percent;
-        updateRequired_ = true;
-      }
-                                       });
+    installed = PluginManager::install(
+        packages_[std::min(selectedPackage_, packages_.size() - 1)], error,
+        [this](const size_t downloaded, const size_t total) {
+          downloaded_ = downloaded;
+          total_ = total;
+          if (total > 0 && downloaded >= total) installing_ = true;
+          const int percent = total > 0 ? static_cast<int>((downloaded * 100) / total) : 0;
+          if (percent != lastPercent_) {
+            lastPercent_ = percent;
+            updateRequired_ = true;
+          }
+        },
+        &shuttingDown_);
   }
   if (!shuttingDown_) {
     state_ = installed ? State::Ready : State::Failed;
@@ -187,8 +192,8 @@ void PluginManagerActivity::displayTaskTrampoline(void* param) {
   while (true) vTaskDelay(portMAX_DELAY);
 }
 
-[[noreturn]] void PluginManagerActivity::displayTaskLoop() {
-  while (true) {
+void PluginManagerActivity::displayTaskLoop() {
+  while (!shuttingDown_) {
     if (updateRequired_) {
       updateRequired_ = false;
       if (renderingMutex_ && xSemaphoreTake(renderingMutex_, pdMS_TO_TICKS(100)) == pdTRUE) {
@@ -198,6 +203,8 @@ void PluginManagerActivity::displayTaskTrampoline(void* param) {
     }
     vTaskDelay(pdMS_TO_TICKS(20));
   }
+  displayTask_ = nullptr;
+  vTaskDeleteWithCaps(nullptr);
 }
 
 void PluginManagerActivity::render() {

@@ -61,17 +61,20 @@ void DictionaryManagerActivity::onEnter() {
 
 void DictionaryManagerActivity::onExit() {
   shuttingDown_ = true;
+  // Let the worker and display tasks finish and delete themselves. Deleting them from here
+  // could stop one inside a held lock (the SD lock the install keeps for its whole download,
+  // the HTTP client's, the panel's) and freeze every later screen. The install stops at its
+  // next read once it sees shuttingDown_, so this waits at most one network timeout.
   const unsigned long start = millis();
-  while (installTaskHandle_ && millis() - start < 1500) vTaskDelay(pdMS_TO_TICKS(10));
+  bool logged = false;
+  while (installTaskHandle_ || displayTaskHandle_) {
+    if (!logged && millis() - start > 2000) {
+      INX_SERIAL.printf("[%lu] [PKG] waiting for the install to stop\n", millis());
+      logged = true;
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
   ActivityWithSubactivity::onExit();
-  if (installTaskHandle_) {
-    vTaskDeleteWithCaps(installTaskHandle_);
-    installTaskHandle_ = nullptr;
-  }
-  if (displayTaskHandle_) {
-    vTaskDeleteWithCaps(displayTaskHandle_);
-    displayTaskHandle_ = nullptr;
-  }
   if (renderingMutex_) {
     vSemaphoreDelete(renderingMutex_);
     renderingMutex_ = nullptr;
@@ -148,7 +151,7 @@ void DictionaryManagerActivity::installSelected() {
 }
 
 void DictionaryManagerActivity::displayTaskLoop() {
-  while (true) {
+  while (!shuttingDown_) {
     if (updateRequired_) {
       updateRequired_ = false;
       if (renderingMutex_ && xSemaphoreTake(renderingMutex_, pdMS_TO_TICKS(100)) == pdTRUE) {
@@ -158,6 +161,8 @@ void DictionaryManagerActivity::displayTaskLoop() {
     }
     vTaskDelay(pdMS_TO_TICKS(20));
   }
+  displayTaskHandle_ = nullptr;
+  vTaskDeleteWithCaps(nullptr);
 }
 
 void DictionaryManagerActivity::installTaskLoop() {
@@ -178,7 +183,8 @@ void DictionaryManagerActivity::installTaskLoop() {
             lastProgressUpdateMs_ = now;
             updateRequired_ = true;
           }
-        });
+        },
+        &shuttingDown_);
   }
   if (!shuttingDown_) {
     state_ = installed ? State::Ready : State::Failed;
