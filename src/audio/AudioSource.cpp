@@ -42,11 +42,38 @@ std::unique_ptr<AudioSource> AudioSource::forName(const std::string& name) {
 
 namespace {
 
+/**
+ * Lets the idle task run during long runs of seeks. A backward seek in a fragmented FAT32 file
+ * walks the cluster chain from the start, and parsing a large MP4 (its chapter titles sit far from
+ * its index) makes many: without a yield the task watchdog restarts the device.
+ */
+void yieldDuringSeeks() {
+  static uint32_t lastYieldMs = 0;
+  const uint32_t now = millis();
+  if (now - lastYieldMs < 500) return;
+  lastYieldMs = now;
+  delay(1);
+}
+
+/**
+ * Lets SdFat seek `file` in constant time if it is unfragmented: one walk of its cluster chain
+ * instead of one per backward seek.
+ */
+void markContiguous(FsFile& file, const std::string& path) {
+  const uint32_t startedMs = millis();
+  const bool contiguous = file.contiguousRange(nullptr, nullptr);
+  INX_SERIAL.printf("[%lu] [AUD] %s: %s, chain checked in %lu ms\n", millis(), path.c_str(),
+                    contiguous ? "contiguous" : "fragmented", static_cast<unsigned long>(millis() - startedMs));
+}
+
 class SdAudioFile final : public AudioFile {
  public:
   explicit SdAudioFile(FsFile file) : file_(std::move(file)) {}
   ~SdAudioFile() override { file_.close(); }
-  bool seekSet(const uint64_t position) override { return file_.seekSet(position); }
+  bool seekSet(const uint64_t position) override {
+    yieldDuringSeeks();
+    return file_.seekSet(position);
+  }
   int read(void* buffer, const size_t length) override { return file_.read(buffer, length); }
   uint64_t fileSize() override { return file_.fileSize(); }
 
@@ -63,6 +90,7 @@ class SdRangeAudioFile final : public AudioFile {
   bool seekSet(const uint64_t position) override {
     if (position > length_) return false;
     position_ = position;
+    yieldDuringSeeks();
     return file_.seekSet(offset_ + position);
   }
   int read(void* buffer, const size_t length) override {
@@ -87,6 +115,7 @@ class SdRangeAudioFile final : public AudioFile {
 std::unique_ptr<AudioFile> AudioFile::openSd(const std::string& path) {
   FsFile file = SdMan.open(path.c_str(), O_RDONLY);
   if (!file) return nullptr;
+  markContiguous(file, path);
   return std::make_unique<SdAudioFile>(std::move(file));
 }
 
@@ -98,13 +127,8 @@ std::unique_ptr<AudioFile> AudioFile::openSdRange(const std::string& path, const
     file.close();
     return nullptr;
   }
-  // The window is usually deep inside a large file. On FAT32 every backward seek (the MP4 reader
-  // makes many) walks the cluster chain from the start; once SdFat knows the file is unfragmented
-  // it seeks in constant time. One walk of the chain, here.
-  const uint32_t startedMs = millis();
-  const bool contiguous = file.contiguousRange(nullptr, nullptr);
-  INX_SERIAL.printf("[%lu] [AUD] %s: %s, chain checked in %lu ms\n", millis(), path.c_str(),
-                    contiguous ? "contiguous" : "fragmented", static_cast<unsigned long>(millis() - startedMs));
+  // The window is usually deep inside a large file, and the MP4 reader seeks backwards a lot.
+  markContiguous(file, path);
   if (!file.seekSet(offset)) {
     file.close();
     return nullptr;
