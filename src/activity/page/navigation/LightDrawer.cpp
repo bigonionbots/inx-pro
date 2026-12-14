@@ -20,6 +20,10 @@
 #include "system/FrontlightPreferences.h"
 #include "system/ScreenComponents.h"
 #include "state/SystemSetting.h"
+#if INX_HAS_AUDIO_MODULE
+#include "images/Headphones.h"
+#include "system/AudioPlayer.h"
+#endif
 
 namespace navigation {
 namespace {
@@ -48,11 +52,35 @@ constexpr int lightIndicatorBottomMargin = 20;
 bool hasTemperatureSlider() { return frontlight.hasColorTemperature(); }
 int lightDrawerHeight() { return hasTemperatureSlider() ? 380 : 240; }
 
+/**
+ * The Sound section sits under Light, laid out as Light is: a title row with its buttons on the
+ * right, then the Volume label and slider. It replaces Light's bottom margin.
+ */
+constexpr int soundSectionOverlap = 40;
+constexpr int soundSectionHeight = 240;
+int soundTop() { return lightDrawerHeight() - soundSectionOverlap; }
+int volumeLabelY() { return soundTop() + lightBrightnessLabelY; }
+int volumeY() { return soundTop() + lightBrightnessY; }
+int drawerHeight(const bool sound) { return sound ? soundTop() + soundSectionHeight : lightDrawerHeight(); }
+
+bool audiobookOpen() {
+#if INX_HAS_AUDIO_MODULE
+  return AudioPlayer::view().open;
+#else
+  return false;
+#endif
+}
+
 int lightValueFromTrack(const int tapX, const bool brightness) {
   const int clamped = std::max(lightTrackX, std::min(lightTrackX + lightTrackWidth, tapX));
   const float fraction = static_cast<float>(clamped - lightTrackX) / static_cast<float>(lightTrackWidth);
   return brightness ? frontlight_ui::percentFromFraction(fraction)
                     : static_cast<int>(fraction * 100.0f + 0.5f);
+}
+
+/** A slider's position for a value: brightness follows the perceptual curve, the others are linear. */
+float trackFraction(const int value, const bool perceptual) {
+  return perceptual ? frontlight_ui::fractionFromPercent(value) : static_cast<float>(value) / 100.0f;
 }
 
 void drawLightCarets(const GfxRenderer& renderer, const int y) {
@@ -63,8 +91,8 @@ void drawLightCarets(const GfxRenderer& renderer, const int y) {
                        lightCaretSize);
 }
 
-void drawLightTrackBody(const GfxRenderer& renderer, const int y, const int value) {
-  const int markerX = lightTrackX + static_cast<int>(lightTrackWidth * frontlight_ui::fractionFromPercent(value));
+void drawLightTrackBody(const GfxRenderer& renderer, const int y, const int value, const bool perceptual = true) {
+  const int markerX = lightTrackX + static_cast<int>(lightTrackWidth * trackFraction(value, perceptual));
   constexpr int activeTrackHeight = 8;
   constexpr int inactiveTrackHeight = 4;
   if (markerX > lightTrackX) {
@@ -80,14 +108,14 @@ void drawLightTrackBody(const GfxRenderer& renderer, const int y, const int valu
   renderer.circle.render(markerX, y, lightKnobRadius - lightKnobBorder, false);
 }
 
-void drawLightTrack(const GfxRenderer& renderer, const int y, const int value) {
+void drawLightTrack(const GfxRenderer& renderer, const int y, const int value, const bool perceptual = true) {
   drawLightCarets(renderer, y);
-  drawLightTrackBody(renderer, y, value);
+  drawLightTrackBody(renderer, y, value, perceptual);
 }
 
-void drawLightDrawerIndicator(const GfxRenderer& renderer, const int width) {
+void drawLightDrawerIndicator(const GfxRenderer& renderer, const int width, const int height) {
   const int x = (width - lightIndicatorWidth) / 2;
-  const int y = lightDrawerHeight() - lightIndicatorBottomMargin - lightIndicatorHeight;
+  const int y = height - lightIndicatorBottomMargin - lightIndicatorHeight;
   const int radius = lightIndicatorHeight / 2;
   const int middleWidth = lightIndicatorWidth - 2 * radius;
   renderer.rectangle.fill(x + radius, y, middleWidth, lightIndicatorHeight,
@@ -118,6 +146,35 @@ bool isInCaret(const int tapX, const int tapY, const int trackY, const bool righ
   const int touchX = caretX - (lightCaretTouchWidth - lightCaretSize) / 2;
   return tapX >= touchX && tapX < touchX + lightCaretTouchWidth &&
          tapY >= trackY - lightCaretTouchHeight / 2 && tapY < trackY + lightCaretTouchHeight / 2;
+}
+
+int playButtonX(const int width) { return width - lightButtonRightMargin - lightButtonSize; }
+int playerButtonX(const int width) { return playButtonX(width) - lightButtonGap - lightButtonSize; }
+int soundButtonY() { return soundTop() + lightButtonY; }
+
+bool inButton(const int tapX, const int tapY, const int x, const int y) {
+  return tapX >= x && tapX < x + lightButtonSize && tapY >= y && tapY < y + lightButtonSize;
+}
+
+/** Play (a triangle) or pause (two bars), drawn in a lightButtonSize box. */
+void drawPlayPause(const GfxRenderer& renderer, const int x, const int y, const bool showPlay) {
+  const int inset = lightButtonSize / 5;
+  const int top = y + inset;
+  const int height = lightButtonSize - 2 * inset;
+  if (showPlay) {
+    const int left = x + inset + 2;
+    const int width = lightButtonSize - 2 * inset;
+    for (int row = 0; row < height; ++row) {
+      const int fromCentre = row < height / 2 ? row : height - 1 - row;
+      const int length = width * (2 * fromCentre + 1) / height;
+      renderer.line.render(left, top + row, left + length, top + row, true);
+    }
+  } else {
+    const int bar = lightButtonSize / 5;
+    renderer.rectangle.fill(x + inset, top, bar, height, static_cast<int>(GfxRenderer::FillTone::Ink), true);
+    renderer.rectangle.fill(x + lightButtonSize - inset - bar, top, bar, height,
+                            static_cast<int>(GfxRenderer::FillTone::Ink), true);
+  }
 }
 
 void saveLightPreferences() {
@@ -178,6 +235,24 @@ bool LightDrawer::restoreStoredFrameForRender() const {
   return true;
 }
 
+bool LightDrawer::setSliderValue(const int value) const {
+#if INX_HAS_AUDIO_MODULE
+  if (sliderControl == 2) {
+    if (value == AudioPlayer::view().volume) return false;
+    AudioPlayer::setVolume(static_cast<uint8_t>(value));
+    return true;
+  }
+#endif
+  const int current = sliderControl == 0 ? frontlight.brightness() : frontlight.colorTemperature();
+  if (value == current) return false;
+  if (sliderControl == 0) {
+    frontlight.setBrightness(static_cast<uint8_t>(value));
+  } else {
+    frontlight.setColorTemperature(static_cast<uint8_t>(value));
+  }
+  return true;
+}
+
 /**
  * Restores the stored frame over the old throbber, draws the knob at the new value, and
  * pushes it. displayBufferAsync() drains any still-running refresh before starting the
@@ -200,10 +275,14 @@ void LightDrawer::renderSliderRowLive() const {
   sliderRepaintPending = false;
 
   const bool brightness = sliderControl == 0;
-  const int trackY = brightness ? lightBrightnessY : lightTemperatureY;
-  const int value = brightness ? frontlight.brightness() : frontlight.colorTemperature();
-
-
+  int trackY = brightness ? lightBrightnessY : lightTemperatureY;
+  int value = brightness ? frontlight.brightness() : frontlight.colorTemperature();
+#if INX_HAS_AUDIO_MODULE
+  if (sliderControl == 2) {
+    trackY = volumeY();
+    value = AudioPlayer::view().volume;
+  }
+#endif
 
   drawerRenderer.syncWriteBufferFromActive();
 
@@ -211,7 +290,7 @@ void LightDrawer::renderSliderRowLive() const {
 
 
   clearLightSliderRow(drawerRenderer, trackY);
-  drawLightTrackBody(drawerRenderer, trackY, value);
+  drawLightTrackBody(drawerRenderer, trackY, value, brightness);
 
   drawerRenderer.displayBufferAsync(HalDisplay::FAST_REFRESH);
 }
@@ -220,10 +299,10 @@ void LightDrawer::render() const {
   if (!open || !frontlight.present()) return;
 
   const int width = drawerRenderer.getScreenWidth();
-  ScreenComponents::drawWhiteOverlay(drawerRenderer, lightDrawerHeight());
-  drawerRenderer.rectangle.fill(0, 0, width, lightDrawerHeight(),
-                                static_cast<int>(GfxRenderer::FillTone::Paper));
-  drawerRenderer.rectangle.render(0, 0, width, lightDrawerHeight(), true);
+  const int height = drawerHeight(soundSection);
+  ScreenComponents::drawWhiteOverlay(drawerRenderer, height);
+  drawerRenderer.rectangle.fill(0, 0, width, height, static_cast<int>(GfxRenderer::FillTone::Paper));
+  drawerRenderer.rectangle.render(0, 0, width, height, true);
   const int titleFont = systemFontIdForPointSize(16);
   const int titleY = Menu::topPadding + (Menu::iconSize - drawerRenderer.text.getLineHeight(titleFont)) / 2;
   drawerRenderer.text.render(titleFont, Menu::leftMargin, titleY, "Light", true, EpdFontFamily::BOLD);
@@ -243,12 +322,29 @@ void LightDrawer::render() const {
   drawerRenderer.text.render(labelFont, width - 20 - brightnessValueWidth, lightBrightnessLabelY,
                              brightnessValue.c_str(), true);
   drawLightTrack(drawerRenderer, lightBrightnessY, frontlight.brightness());
-  if (!hasTemperatureSlider()) return;
-  drawerRenderer.text.render(labelFont, 20, lightTemperatureLabelY, "Cool", true);
-  const int warmWidth = drawerRenderer.text.getWidth(labelFont, "Warm");
-  drawerRenderer.text.render(labelFont, width - 40 - warmWidth, lightTemperatureLabelY, "Warm", true);
-  drawLightTrack(drawerRenderer, lightTemperatureY, frontlight.colorTemperature());
-  drawLightDrawerIndicator(drawerRenderer, width);
+  if (hasTemperatureSlider()) {
+    drawerRenderer.text.render(labelFont, 20, lightTemperatureLabelY, "Cool", true);
+    const int warmWidth = drawerRenderer.text.getWidth(labelFont, "Warm");
+    drawerRenderer.text.render(labelFont, width - 40 - warmWidth, lightTemperatureLabelY, "Warm", true);
+    drawLightTrack(drawerRenderer, lightTemperatureY, frontlight.colorTemperature());
+  }
+#if INX_HAS_AUDIO_MODULE
+  if (soundSection) {
+    const AudioPlayer::View view = AudioPlayer::view();
+    const int top = soundTop();
+    drawerRenderer.line.render(Menu::leftMargin, top, width - Menu::leftMargin, top, true);
+    const int soundTitleY = top + titleY;
+    drawerRenderer.text.render(titleFont, Menu::leftMargin, soundTitleY, "Sound", true, EpdFontFamily::BOLD);
+    drawerRenderer.bitmap.icon(Headphones, playerButtonX(width), soundButtonY(), lightButtonSize, lightButtonSize);
+    drawPlayPause(drawerRenderer, playButtonX(width), soundButtonY(), view.paused || view.finished);
+    drawerRenderer.text.render(labelFont, 20, volumeLabelY(), "Volume", true);
+    const std::string volumeValue = std::to_string(view.volume) + "%";
+    const int volumeValueWidth = drawerRenderer.text.getWidth(labelFont, volumeValue.c_str());
+    drawerRenderer.text.render(labelFont, width - 20 - volumeValueWidth, volumeLabelY(), volumeValue.c_str(), true);
+    drawLightTrack(drawerRenderer, volumeY(), view.volume, false);
+  }
+#endif
+  if (hasTemperatureSlider() || soundSection) drawLightDrawerIndicator(drawerRenderer, width, height);
 }
 
 constexpr float kOpenFromTopMaxNy = 0.15f;
@@ -261,13 +357,7 @@ LightDrawer::Action LightDrawer::handleInput(MappedInputManager& input, const bo
       if (input.isTouchHeldInScreen(drawerRenderer, nx, ny)) {
         const int value = lightValueFromTrack(static_cast<int>(nx * drawerRenderer.getScreenWidth()),
                                               sliderControl == 0);
-        const int current = sliderControl == 0 ? frontlight.brightness() : frontlight.colorTemperature();
-        if (value != current) {
-          if (sliderControl == 0) {
-            frontlight.setBrightness(static_cast<uint8_t>(value));
-          } else {
-            frontlight.setColorTemperature(static_cast<uint8_t>(value));
-          }
+        if (setSliderValue(value)) {
           sliderDragChanged = true;
           sliderRepaintPending = true;
         }
@@ -285,7 +375,7 @@ LightDrawer::Action LightDrawer::handleInput(MappedInputManager& input, const bo
     sliderDragging = false;
     sliderRepaintPending = false;
     if (sliderDragChanged) {
-      saveLightPreferences();
+      if (sliderControl != 2) saveLightPreferences();  // the volume is saved by the player
       refreshAfterSliderChange();
     }
     sliderDragChanged = false;
@@ -299,33 +389,26 @@ LightDrawer::Action LightDrawer::handleInput(MappedInputManager& input, const bo
       const int x = static_cast<int>(nx * drawerRenderer.getScreenWidth());
       const int y = static_cast<int>(ny * drawerRenderer.getScreenHeight());
 
-
-
       const bool onCaret = isInCaret(x, y, lightBrightnessY, false) || isInCaret(x, y, lightBrightnessY, true) ||
-                           isInCaret(x, y, lightTemperatureY, false) || isInCaret(x, y, lightTemperatureY, true);
+                           isInCaret(x, y, lightTemperatureY, false) || isInCaret(x, y, lightTemperatureY, true) ||
+                           (soundSection && (isInCaret(x, y, volumeY(), false) || isInCaret(x, y, volumeY(), true)));
       const bool inBrightnessTrack = !onCaret && y >= lightBrightnessY - 24 && y <= lightBrightnessY + 24 &&
                                      x >= lightTrackX - lightKnobRadius &&
                                      x <= lightTrackX + lightTrackWidth + lightKnobRadius;
       const bool inTemperatureTrack = !onCaret && hasTemperatureSlider() && y >= lightTemperatureY - 24 &&
                                       y <= lightTemperatureY + 24 && x >= lightTrackX - lightKnobRadius &&
                                       x <= lightTrackX + lightTrackWidth + lightKnobRadius;
-      if (inBrightnessTrack || inTemperatureTrack) {
-        sliderControl = inBrightnessTrack ? 0 : 1;
+      const bool inVolumeTrack = !onCaret && soundSection && y >= volumeY() - 24 && y <= volumeY() + 24 &&
+                                 x >= lightTrackX - lightKnobRadius &&
+                                 x <= lightTrackX + lightTrackWidth + lightKnobRadius;
+      if (inBrightnessTrack || inTemperatureTrack || inVolumeTrack) {
+        sliderControl = inBrightnessTrack ? 0 : (inTemperatureTrack ? 1 : 2);
         sliderDragging = true;
         sliderDragChanged = false;
 
 
         const int value = lightValueFromTrack(x, sliderControl == 0);
-        const int current = sliderControl == 0 ? frontlight.brightness() : frontlight.colorTemperature();
-        if (value != current) {
-          if (sliderControl == 0) {
-            frontlight.setBrightness(static_cast<uint8_t>(value));
-          } else {
-            frontlight.setColorTemperature(static_cast<uint8_t>(value));
-          }
-          sliderDragChanged = true;
-        }
-
+        if (setSliderValue(value)) sliderDragChanged = true;
 
 #if !FREEINK_DEVICE_PICCO
         renderSliderRowLive();
@@ -351,12 +434,14 @@ LightDrawer::Action LightDrawer::handleInput(MappedInputManager& input, const bo
       INX_SERIAL.printf("[LIGHTDRAWER] swipe-down start nx=%.3f ny=%.3f fromTop=%d\n", startNx, startNy, fromTop);
       if (fromTop) {
         storeDrawerFrame();
+        soundSection = audiobookOpen();
         open = true;
         return Action::Opened;
       }
     } else if (input.wasTouchSwipeDownForRenderer(drawerRenderer)) {
       INX_SERIAL.printf("[LIGHTDRAWER] swipe-down with NO start position available\n");
       storeDrawerFrame();
+      soundSection = audiobookOpen();
       open = true;
       return Action::Opened;
     }
@@ -367,11 +452,39 @@ LightDrawer::Action LightDrawer::handleInput(MappedInputManager& input, const bo
 LightDrawer::Action LightDrawer::handleTap(const int tapX, const int tapY) const {
   const int lightButtonX = drawerRenderer.getScreenWidth() - lightButtonRightMargin - lightButtonSize;
   const int darkModeButtonX = lightButtonX - lightButtonGap - lightButtonSize;
-  if (tapX < 0 || tapX >= drawerRenderer.getScreenWidth() || tapY < 0 || tapY >= lightDrawerHeight()) {
+  if (tapX < 0 || tapX >= drawerRenderer.getScreenWidth() || tapY < 0 || tapY >= drawerHeight(soundSection)) {
     open = false;
     frameRestorePending = true;
     return Action::Closed;
   }
+
+#if INX_HAS_AUDIO_MODULE
+  if (soundSection && tapY >= soundTop()) {
+    const int width = drawerRenderer.getScreenWidth();
+    if (inButton(tapX, tapY, playButtonX(width), soundButtonY())) {
+      AudioPlayer::togglePause();
+      return Action::Opened;
+    }
+    if (inButton(tapX, tapY, playerButtonX(width), soundButtonY())) {
+      open = false;
+      frameRestorePending = true;
+      return Action::OpenPlayer;
+    }
+    if (isInCaret(tapX, tapY, volumeY(), false) || isInCaret(tapX, tapY, volumeY(), true)) {
+      const bool increase = isInCaret(tapX, tapY, volumeY(), true);
+      const int volume = AudioPlayer::view().volume;
+      AudioPlayer::setVolume(static_cast<uint8_t>(std::max(0, std::min(100, volume + (increase ? 5 : -5)))));
+      drawerRenderer.syncWriteBufferFromActive();
+      return Action::Opened;
+    }
+    if (tapY >= volumeY() - 24 && tapY <= volumeY() + 24) {
+      AudioPlayer::setVolume(static_cast<uint8_t>(lightValueFromTrack(tapX, false)));
+      drawerRenderer.syncWriteBufferFromActive();
+      return Action::Opened;
+    }
+    return Action::Opened;
+  }
+#endif
 
   if (tapX >= darkModeButtonX && tapX < darkModeButtonX + lightButtonSize && tapY >= lightButtonY &&
       tapY < lightButtonY + lightButtonSize) {

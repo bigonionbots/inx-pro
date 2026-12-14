@@ -8,6 +8,10 @@
 #include "activity/page/navigation/LightDrawer.h"
 #endif
 
+#if INX_HAS_AUDIO_MODULE
+extern void onGoToAudiobooks();
+#endif
+
 namespace {
 constexpr float kEdgeExitMinNx = 0.95f;
 constexpr float kBottomExitMinNy = 0.95f;
@@ -31,6 +35,14 @@ bool GlobalGestureHandler::handleInput(MappedInputManager& input, const bool all
       const int tapY = static_cast<int>(tapNy * renderer_.getScreenHeight());
       const navigation::LightDrawer::Action tapAction = drawer.handleTap(tapX, tapY);
       if (tapAction != navigation::LightDrawer::Action::None) {
+        if (tapAction == navigation::LightDrawer::Action::OpenPlayer) {
+          drawer.restoreStoredFrameForRender();
+          renderer_.displayBufferAsync();
+#if INX_HAS_AUDIO_MODULE
+          onGoToAudiobooks();
+#endif
+          return true;
+        }
         if (tapAction == navigation::LightDrawer::Action::Closed) {
           drawer.restoreStoredFrameForRender();
         } else {
