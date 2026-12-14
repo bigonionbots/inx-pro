@@ -313,6 +313,7 @@ class SystemSetting {
     LIBRARY_VIEW_AUTHORS = 7,
     LIBRARY_VIEW_SERIES = 8,
     LIBRARY_VIEW_PLUGIN = 9,
+    LIBRARY_VIEW_AUDIOBOOKS = 10,  ///< the audiobooks in /audiobooks (INX_HAS_AUDIO_MODULE builds)
     LIBRARY_VIEW_MODE_COUNT
   };
 

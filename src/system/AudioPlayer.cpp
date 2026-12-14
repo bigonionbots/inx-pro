@@ -37,6 +37,7 @@
 #include "abs/AbsLocal.h"
 #include "abs/AbsWifi.h"
 #include "audio/AudioSource.h"
+#include "audio/AudiobookIndex.h"
 #include "audio/HttpAudioFile.h"
 #include "util/SdIoMutex.h"
 
@@ -637,33 +638,10 @@ std::string baseName(const std::string& path) {
   return name;
 }
 
-/** "Part 2" before "Part 10". */
-bool naturalLess(const std::string& a, const std::string& b) {
-  size_t i = 0, j = 0;
-  while (i < a.size() && j < b.size()) {
-    if (std::isdigit(static_cast<unsigned char>(a[i])) && std::isdigit(static_cast<unsigned char>(b[j]))) {
-      size_t ei = i, ej = j;
-      while (ei < a.size() && std::isdigit(static_cast<unsigned char>(a[ei]))) ++ei;
-      while (ej < b.size() && std::isdigit(static_cast<unsigned char>(b[ej]))) ++ej;
-      const std::string na = a.substr(i, ei - i), nb = b.substr(j, ej - j);
-      const size_t za = na.find_first_not_of('0'), zb = nb.find_first_not_of('0');
-      const std::string ta = za == std::string::npos ? "0" : na.substr(za);
-      const std::string tb = zb == std::string::npos ? "0" : nb.substr(zb);
-      if (ta.size() != tb.size()) return ta.size() < tb.size();
-      if (ta != tb) return ta < tb;
-      i = ei;
-      j = ej;
-      continue;
-    }
-    const int ca = std::tolower(static_cast<unsigned char>(a[i]));
-    const int cb = std::tolower(static_cast<unsigned char>(b[j]));
-    if (ca != cb) return ca < cb;
-    ++i;
-    ++j;
-  }
-  // Equal so far: the one that ran out first sorts first.
-  return i == a.size() && j < b.size();
-}
+using AudiobookIndex::folderCover;
+using AudiobookIndex::naturalLess;
+/** A folder book's tracks in play order. Caller holds SdIoMutex. */
+std::vector<std::string> listAudioFiles(const std::string& folder) { return AudiobookIndex::audioFiles(folder); }
 
 constexpr const char* LOCAL_COVERS = "/.system/cache/audio-covers";
 constexpr const char* RECENT_FILE = "/.system/audio_recent.json";
@@ -683,7 +661,7 @@ std::vector<RecentAudiobook> loadRecent() {
   for (JsonObject r : doc.as<JsonArray>()) {
     RecentAudiobook entry;
     entry.itemId = r["id"] | "";
-    entry.path = r["path"] | "";
+    entry.path = AudiobookIndex::canonicalPath(r["path"] | "");  // saved under /Audiobooks
     entry.folder = r["folder"] | false;
     entry.title = r["title"] | "";
     entry.author = r["author"] | "";
@@ -746,41 +724,6 @@ void noteRecent(RecentAudiobook entry) {
   saveRecent(recent);
 }
 
-bool isImageName(const std::string& name, const bool preferredOnly) {
-  std::string lower = name;
-  std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
-  const size_t dot = lower.rfind('.');
-  if (dot == std::string::npos || lower[0] == '.') return false;
-  const std::string ext = lower.substr(dot + 1);
-  if (ext != "jpg" && ext != "jpeg" && ext != "png") return false;
-  const std::string stem = lower.substr(0, dot);
-  return !preferredOnly || stem == "cover" || stem == "folder" || stem == "front";
-}
-
-/** A folder book's cover: cover/folder/front.jpg|png, else its first image. Holds SdIoMutex. */
-std::string folderCover(const std::string& folder) {
-  SdIoMutex::Lock lock;
-  FsFile dir = SdMan.open(folder.c_str(), O_RDONLY);
-  if (!dir || !dir.isDirectory()) return "";
-  std::string first;
-  std::string preferred;
-  char name[128];
-  for (FsFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
-    entry.getName(name, sizeof(name));
-    const bool file = !entry.isDirectory();
-    entry.close();
-    if (!file || !isImageName(name, false)) continue;
-    if (first.empty()) first = name;
-    if (isImageName(name, true)) {
-      preferred = name;
-      break;
-    }
-  }
-  dir.close();
-  const std::string chosen = preferred.empty() ? first : preferred;
-  return chosen.empty() ? "" : folder + "/" + chosen;
-}
-
 /**
  * Copies cover art embedded in an audio file into the cache once (named by a hash of the file's
  * path), so the screen draws a small file rather than seeking into a large one. Holds SdIoMutex.
@@ -817,24 +760,6 @@ std::string cacheEmbeddedCover(const std::string& audioPath, const uint64_t offs
   if (ok) ok = SdMan.rename(temporary.c_str(), name);
   if (!ok) SdMan.remove(temporary.c_str());
   return ok ? name : "";
-}
-
-std::vector<std::string> listAudioFiles(const std::string& folder) {
-  std::vector<std::string> files;
-  FsFile dir = SdMan.open(folder.c_str(), O_RDONLY);
-  if (!dir || !dir.isDirectory()) return files;
-  char name[256];
-  for (;;) {
-    FsFile entry = dir.openNextFile();
-    if (!entry) break;
-    entry.getName(name, sizeof(name));
-    const bool isFile = !entry.isDirectory();
-    entry.close();
-    if (isFile && name[0] != '.' && AudioSource::isAudioFile(name)) files.push_back(folder + "/" + name);
-  }
-  dir.close();
-  std::sort(files.begin(), files.end(), naturalLess);
-  return files;
 }
 
 bool isAbsBook() { return !book.absItemId.empty(); }
@@ -906,7 +831,7 @@ std::vector<std::pair<std::string, Progress>> loadAllProgress() {
         // Old line: everything after the second tab is the path.
         key = line.substr(fields[0].size() + fields[1].size() + 2);
       }
-      entries.emplace_back(key, p);
+      entries.emplace_back(AudiobookIndex::canonicalPath(key), p);  // keys saved under /Audiobooks
     }
     line.clear();
   };
@@ -927,8 +852,8 @@ std::vector<std::pair<std::string, Progress>> loadAllProgress() {
 }
 
 /** Hands the time heard since the last call to the listening log (stats, server sessions). */
-void flushListening() {
-  if (!isOpen || listenedMs == 0) return;
+/** The open book as the listening log knows it. */
+ListeningLog::BookInfo currentBookInfo() {
   const RecentAudiobook r = currentRecent();
   ListeningLog::BookInfo info;
   info.key = r.itemId.empty() ? r.path : r.itemId;
@@ -937,7 +862,12 @@ void flushListening() {
   info.author = r.author;
   info.positionMs = r.positionMs;
   info.durationMs = r.durationMs;
-  ListeningLog::record(info, listenedMs);
+  return info;
+}
+
+void flushListening() {
+  if (!isOpen || listenedMs == 0) return;
+  ListeningLog::record(currentBookInfo(), listenedMs);
   listenedMs = 0;
 }
 
@@ -1195,6 +1125,7 @@ void finishTrack() {
   finished = true;
   positionMs = trackDurationMs;
   saveProgress();
+  if (!readAloud) ListeningLog::finished(currentBookInfo());  // a read-aloud EPUB is the reader's
   requestPush();
 }
 
@@ -1326,36 +1257,13 @@ void begin() {
 
 std::vector<Book> listBooks() {
   std::vector<Book> books;
-  SdIoMutex::Lock lock;
-  FsFile dir = SdMan.open(BOOKS_DIRECTORY, O_RDONLY);
-  if (!dir || !dir.isDirectory()) return books;
-  char name[256];
-  for (;;) {
-    FsFile entry = dir.openNextFile();
-    if (!entry) break;
-    entry.getName(name, sizeof(name));
-    const bool isDirectory = entry.isDirectory();
-    entry.close();
-    if (name[0] == '.') continue;
-    const std::string path = std::string(BOOKS_DIRECTORY) + "/" + name;
-    if (isDirectory) {
-      AbsLocal::BookMeta meta;
-      const bool fromAbs = AbsLocal::read(path, meta);
-      if (fromAbs && !meta.complete) continue;  // still downloading
-      if (!listAudioFiles(path).empty()) {
-        std::string title = fromAbs && !meta.title.empty() ? meta.title : name;
-        // A podcast episode: its podcast first, so episodes sort together and say what they are.
-        if (fromAbs && Abs::isEpisode(meta.itemId) && !meta.author.empty()) title = meta.author + " - " + title;
-        Book found{path, title, true};
-        if (fromAbs) found.absItemId = meta.itemId;
-        books.push_back(found);
-      }
-    } else if (AudioSource::isAudioFile(name)) {
-      books.push_back({path, baseName(name), false});
-    }
+  for (const AudiobookIndex::Book& b : AudiobookIndex::books()) {
+    Book found{b.path, b.title, b.folder, b.absItemId, b.author, b.coverPath, b.durationMs};
+    // A podcast episode: its podcast first, so episodes sort together and say what they are.
+    if (!b.absItemId.empty() && Abs::isEpisode(b.absItemId) && !b.author.empty())
+      found.title = b.author + " - " + b.title;
+    books.push_back(found);
   }
-  dir.close();
-  std::sort(books.begin(), books.end(), [](const Book& a, const Book& b) { return naturalLess(a.title, b.title); });
   return books;
 }
 
@@ -1375,6 +1283,7 @@ bool openRecent(const RecentAudiobook& recent) {
 }
 
 std::string coverFor(const Book& b) {
+  if (!b.coverPath.empty()) return b.coverPath;
   if (!b.absItemId.empty() && AbsCovers::cached(b.absItemId)) return AbsCovers::path(b.absItemId);
   if (b.folder) return folderCover(b.path);
   SdIoMutex::Lock lock;
@@ -1396,24 +1305,41 @@ bool open(const Book& next) {
   bookChapters.clear();
   coverPath.clear();
   AbsLocal::BookMeta meta;
-  if (next.folder && AbsLocal::read(next.path, meta) && meta.complete) {
-    // Downloaded from Audiobookshelf: the server's track order and offsets, and progress sync.
+  if (AbsLocal::read(next.path, meta) && meta.complete) {
+    // Downloaded from Audiobookshelf, or linked to it (a folder's .abs.json, a file's sidecar): the
+    // track order and offsets it records, and progress sync.
     book.absItemId = meta.itemId;
     std::transform(meta.tracks.begin(), meta.tracks.end(), std::back_inserter(tracks), [&next](const Abs::Track& t) {
-      return TrackInfo{next.path + "/" + t.filename, "", t.filename, t.startOffsetMs, t.durationMs};
+      const std::string path = next.folder ? next.path + "/" + t.filename : next.path;
+      return TrackInfo{path, "", t.filename, t.startOffsetMs, t.durationMs};
     });
     bookChapters = meta.chapters;
     bookAuthor = meta.author;
   } else {
     book.absItemId.clear();
     bookAuthor.clear();
-    std::vector<std::string> files;
-    {
-      SdIoMutex::Lock lock;
-      files = next.folder ? listAudioFiles(next.path) : std::vector<std::string>{next.path};
+    // The index knows the book's tracks, their durations and its chapters up front (a folder's
+    // chapters are its tracks), and what its tags call it.
+    AudiobookIndex::Book indexed;
+    AudiobookIndex::Details details;
+    if (AudiobookIndex::find(next.path, indexed) && AudiobookIndex::details(indexed, details) &&
+        !details.tracks.empty()) {
+      for (const AudiobookIndex::Track& t : details.tracks) {
+        tracks.push_back(TrackInfo{t.path, "", t.path, t.startMs, t.durationMs});
+      }
+      if (next.folder) bookChapters = details.chapters;  // a single file's own chapters load as it opens
+      if (!indexed.title.empty()) book.title = indexed.title;
+      bookAuthor = indexed.author;
+      coverPath = indexed.coverPath;
+    } else {
+      std::vector<std::string> files;
+      {
+        SdIoMutex::Lock lock;
+        files = next.folder ? listAudioFiles(next.path) : std::vector<std::string>{next.path};
+      }
+      std::transform(files.begin(), files.end(), std::back_inserter(tracks),
+                     [](const std::string& file) { return TrackInfo{file, "", file, 0, 0}; });
     }
-    std::transform(files.begin(), files.end(), std::back_inserter(tracks),
-                   [](const std::string& file) { return TrackInfo{file, "", file, 0, 0}; });
   }
   if (tracks.empty()) {
     message = "No audio files";
@@ -1425,9 +1351,10 @@ bool open(const Book& next) {
     coverPath = AbsCovers::path(book.absItemId);
   } else {
     if (isAbsBook()) AbsCovers::request({book.absItemId});
-    if (next.folder) coverPath = folderCover(next.path);
+    if (next.folder && coverPath.empty()) coverPath = folderCover(next.path);
   }
   // Downloaded and streamed copies of one Audiobookshelf book share their progress.
+  book.path = AudiobookIndex::canonicalPath(book.path);
   progressKey = isAbsBook() ? ABS_KEY_PREFIX + book.absItemId : book.path;
   const bool started = startBook();  // opens the first track, which may have embedded art
   // Last resort for an Audiobookshelf book: the server's cover, shown once it has been fetched.

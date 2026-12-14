@@ -35,6 +35,11 @@
 #include "images/Hamburger.h"
 #include "images/Calendar.h"
 #include "images/DeviceDisplay.h"
+#if INX_HAS_AUDIO_MODULE
+#include "images/Headphones.h"
+
+extern void onGoToListeningStatsFromStatistics();
+#endif
 #include "images/LibraryFilterRight.h"
 #include "images/Morning.h"
 #include "images/Refresh.h"
@@ -236,7 +241,13 @@ struct StatisticsAction {
 };
 
 constexpr StatisticsAction kStatisticsActions[] = {
-    {Calendar, "Calendar"}, {StatsPie, "Stats"}, {DeviceDisplay, "Books"}};
+    {Calendar, "Calendar"},
+    {StatsPie, "Stats"},
+    {DeviceDisplay, "Books"},
+#if INX_HAS_AUDIO_MODULE
+    {Headphones, "Listening"},  // the audiobook listening stats (ListeningStatsActivity)
+#endif
+};
 
 static std::string epubCachePathForBookPath(const std::string& bookPath) {
   return "/.metadata/epub/" + std::to_string(std::hash<std::string>{}(bookPath));
@@ -1412,6 +1423,12 @@ bool Statistics::handleControlDrawerInput() {
     selectedBookIndex_ = -1;
     booksPage_ = 0;
   }
+#if INX_HAS_AUDIO_MODULE
+  else if (item == 3) {
+    onGoToListeningStatsFromStatistics();
+    return true;
+  }
+#endif
   updateRequired = true;
   renderPage();
   return true;

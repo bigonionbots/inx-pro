@@ -37,6 +37,29 @@ extern void openHomeSubPage(HomeSubPage::Section section);
 extern void openHomeBookDetails(const std::string& bookPath, const std::string& cachePath);
 extern void onGoToStatistics();
 extern void onGoToHeatmapReport(HomeTheme::HeatmapView view);
+#if INX_HAS_AUDIO_MODULE
+#include "components/widget/Listening.h"
+#include "system/AudioPlayer.h"
+
+extern void onGoToAudiobooks();
+extern void onResumeAudiobookshelf(const std::string& itemId);
+extern void onGoToListeningStatsFromHome();
+
+namespace {
+/** A recently listened audiobook: from the card in the player; one only streamed, from Audiobookshelf. */
+void openListened(const AudioPlayer::RecentAudiobook& recent) {
+  if (!recent.path.empty() && AudioPlayer::openRecent(recent)) {
+    onGoToAudiobooks();
+    return;
+  }
+  if (!recent.itemId.empty()) {
+    onResumeAudiobookshelf(recent.itemId);
+    return;
+  }
+  onGoToAudiobooks();
+}
+}  // namespace
+#endif
 
 namespace {
 
@@ -379,6 +402,34 @@ bool Home::handleTap() {
     onGoToLibrary(widgetLayout.libraryFolder(HomeTheme::active(), favoriteHit.index));
     return true;
   }
+#if INX_HAS_AUDIO_MODULE
+  // The audiobook widgets.
+  if (favoriteHit.type == HomeWidgetLayout::HitType::NowPlayingToggle) {
+    nowPlayingToggle();
+    updateRequired = true;
+    return true;
+  }
+  if (favoriteHit.type == HomeWidgetLayout::HitType::NowPlayingOpen) {
+    if (!AudioPlayer::view().open) {
+      const std::vector<AudioPlayer::RecentAudiobook> recent = AudioPlayer::recentAudiobooks();
+      if (!recent.empty()) openListened(recent.front());
+      return true;
+    }
+    onGoToAudiobooks();
+    return true;
+  }
+  if (favoriteHit.type == HomeWidgetLayout::HitType::ListeningStats) {
+    onGoToListeningStatsFromHome();
+    return true;
+  }
+  if (favoriteHit.type == HomeWidgetLayout::HitType::ListenedBook) {
+    const std::vector<AudioPlayer::RecentAudiobook> recent = AudioPlayer::recentAudiobooks();
+    if (favoriteHit.index >= 0 && favoriteHit.index < static_cast<int>(recent.size())) {
+      openListened(recent[static_cast<size_t>(favoriteHit.index)]);
+    }
+    return true;
+  }
+#endif
   if (bookCount > 0) {
     const HomeWidgetLayout::HitResult hit =
         widgetLayout.hitTest(HomeTheme::active(), carouselIndex, favoriteIndex, bookCount, widgetPageIndex,

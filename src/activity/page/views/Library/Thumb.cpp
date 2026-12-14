@@ -1,29 +1,33 @@
 #include "Thumb.h"
 
+#if INX_HAS_AUDIO_MODULE
+#include "audio/AudiobookIndex.h"
+#endif
 #include <Arduino.h>
 #include <BitmapRender.h>
 #include <GfxRenderer.h>
 #include <ImageRender.h>
 #include <SDCardManager.h>
+#include <strings.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cctype>
+#include <cmath>
 #include <functional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
-#include "state/SystemSetting.h"
+#include "../../navigation/Menu.h"
+#include "images/Star.h"
 #include "state/BookProgress.h"
 #include "state/RecentBooks.h"
-#include "images/Star.h"
-#include "system/UiLayout.h"
+#include "state/SystemSetting.h"
 #include "system/Fonts.h"
 #include "system/MappedInputManager.h"
+#include "system/UiLayout.h"
 #include "util/SdIoMutex.h"
-#include "../../navigation/Menu.h"
 
 namespace views {
 namespace library {
@@ -299,7 +303,21 @@ std::string parent(const std::string& path) {
 
 std::unordered_set<std::string>& failedThumbnailPaths();
 
+/** Audiobooks (/audiobooks/...) have square covers. */
+bool isAudiobookPath(const std::string& path) { return strncasecmp(path.c_str(), "/audiobooks/", 12) == 0; }
+
 std::string imagePathForBook(const std::string& bookPath) {
+#if INX_HAS_AUDIO_MODULE
+  // An audiobook: its cover, from the audiobook index (no per-book metadata folder).
+  if (AudiobookIndex::canonicalPath(bookPath).rfind(std::string(AudiobookIndex::DIRECTORY) + "/", 0) == 0) {
+    AudiobookIndex::Book audiobook;
+    if (AudiobookIndex::find(bookPath, audiobook) && !audiobook.coverPath.empty() &&
+        failedThumbnailPaths().find(audiobook.coverPath) == failedThumbnailPaths().end()) {
+      return audiobook.coverPath;
+    }
+    return {};
+  }
+#endif
   std::string extension = bookPath;
   std::transform(extension.begin(), extension.end(), extension.begin(), [](const unsigned char c) {
     return static_cast<char>(std::tolower(c));
@@ -1183,10 +1201,13 @@ bool Thumb::drawItem(const LibraryIndex::Book& item, const int x, const int y, c
     const int imageAreaWidth = bookImageWidthForLayout(layout, width, padding);
     const int labelWidth = std::max(8, width - padding * 2);
     const int imageAreaHeight = imageHeightForLayout(layout, height, titleHeight, padding);
-    const int imageX = x + (width - imageAreaWidth) / 2;
-    const int imageY = imageAreaY;
-    const int imageWidth = imageAreaWidth;
-    const int imageHeight = imageAreaHeight;
+    // An audiobook's cover is square: drawn whole, centred in the book-shaped area.
+    const bool square = isAudiobookPath(item.path);
+    const int side = std::min(imageAreaWidth, imageAreaHeight);
+    const int imageWidth = square ? side : imageAreaWidth;
+    const int imageHeight = square ? side : imageAreaHeight;
+    const int imageX = x + (width - imageWidth) / 2;
+    const int imageY = imageAreaY + (imageAreaHeight - imageHeight) / 2;
     if (coverWithFallback(renderer, liveBookImage, imageX, imageY, imageWidth, imageHeight, roundedOutside, true, true,
                           layout.thumbnailTitleOverlay ? 2 : 0)) {
       if (!layout.thumbnailTitleOverlay && layout.titleLines > 1) {

@@ -32,13 +32,16 @@
 
 namespace AudioPlayer {
 
-constexpr const char* BOOKS_DIRECTORY = "/Audiobooks";
+constexpr const char* BOOKS_DIRECTORY = "/audiobooks";  ///< AudiobookIndex::DIRECTORY
 
 struct Book {
   std::string path;
   std::string title;
   bool folder = false;
   std::string absItemId;  ///< set for Audiobookshelf books (downloaded or streamed)
+  std::string author;     ///< from the book's tags (AudiobookIndex), "" if unknown
+  std::string coverPath;  ///< from the index, "" if none or unknown
+  uint32_t durationMs = 0;
 };
 
 struct View {
@@ -74,7 +77,7 @@ struct View {
 
 /**
  * A recently played audiobook (/.system/audio_recent.json), for the Audiobooks page and the Home
- * widget: streamed, downloaded or a book in /Audiobooks. Keyed by itemId when it has one, else path.
+ * widget: streamed, downloaded or a book in /audiobooks. Keyed by itemId when it has one, else path.
  */
 struct RecentAudiobook {
   std::string itemId;  ///< Audiobookshelf item, "" for a book that is only on the card

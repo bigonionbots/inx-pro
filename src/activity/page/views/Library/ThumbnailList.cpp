@@ -5,6 +5,7 @@
 #include <ImageDisplayCache.h>
 #include <ImageRender.h>
 #include <SDCardManager.h>
+#include <strings.h>
 
 #include <algorithm>
 #include <cctype>
@@ -12,13 +13,13 @@
 #include <string>
 #include <utility>
 
+#include "../../navigation/Menu.h"
 #include "images/LibraryFilterRight.h"
 #include "images/Star.h"
 #include "state/SystemSetting.h"
-#include "system/UiLayout.h"
 #include "system/Fonts.h"
 #include "system/MappedInputManager.h"
-#include "../../navigation/Menu.h"
+#include "system/UiLayout.h"
 
 namespace views {
 namespace library {
@@ -250,10 +251,12 @@ std::string ThumbnailList::thumbnailPathFor(const LibraryIndex::Book& book) cons
 bool ThumbnailList::renderThumbnail(const LibraryIndex::Book& book, const int x, const int y,
                                     const bool favorite) const {
   const std::string path = thumbnailPathFor(book);
-  const int imageX = x + 2;
-  const int imageY = y + 2;
+  // An audiobook's cover is square: drawn whole, centred in the book-shaped thumbnail.
+  const bool square = strncasecmp(book.path.c_str(), "/audiobooks/", 12) == 0;
   const int imageWidth = thumbnailWidth - 4;
-  const int imageHeight = thumbnailHeight - 4;
+  const int imageHeight = square ? std::min(imageWidth, thumbnailHeight - 4) : thumbnailHeight - 4;
+  const int imageX = x + 2;
+  const int imageY = y + 2 + (thumbnailHeight - 4 - imageHeight) / 2;
   ImageRender::Options options;
   options.cropToFill = true;
   options.asyncDisplayCache = true;

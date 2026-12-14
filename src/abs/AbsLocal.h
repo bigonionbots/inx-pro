@@ -23,12 +23,17 @@ namespace AbsLocal {
 constexpr const char* META_FILE = ".abs.json";
 
 struct BookMeta {
-  std::string folder;  ///< /Audiobooks/<title>
+  std::string folder;  ///< /audiobooks/<title>, or a single audio file there (its sidecar <file>.abs.json)
   std::string itemId;
   std::string title;
   std::string author;
   uint32_t durationMs = 0;
   bool complete = false;
+  /**
+   * A book the user put on the card and linked to the server (AbsMatch), not one downloaded: its
+   * files are the user's, so remove() only drops the link.
+   */
+  bool linked = false;
   std::vector<Abs::Track> tracks;  ///< in play order; filename is the local file in folder
   std::vector<Abs::Chapter> chapters;  ///< the server's, in the whole book (empty in older downloads)
 };

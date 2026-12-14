@@ -60,6 +60,9 @@ enum class Widget : uint8_t {
   Streaks = 18,
   Image = 19,
   TodaysStat = 20,
+  RecentlyListened = 21,  ///< audiobooks (INX_HAS_AUDIO_MODULE builds)
+  NowPlaying = 22,        ///< audiobooks (INX_HAS_AUDIO_MODULE builds)
+  ListeningStats = 23,    ///< audiobooks (INX_HAS_AUDIO_MODULE builds)
 };
 
 enum class ShortcutItem : uint8_t {

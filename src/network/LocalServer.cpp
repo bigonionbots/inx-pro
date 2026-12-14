@@ -29,6 +29,10 @@
 #include "../system/LanguageManager.h"
 #include "../system/PluginManager.h"
 #include "../util/SdIoMutex.h"
+#if INX_HAS_AUDIO_MODULE
+#include "system/AudioPlayer.h"
+#include "system/ListeningLog.h"
+#endif
 #ifndef INX_SIMULATOR_WEB_ONLY
 #include "activity/reader/Epub/GeminiTranscription.h"
 #endif
@@ -609,6 +613,7 @@ void LocalServer::begin() {
   server->on("/api/status", HTTP_GET, [this] { handleStatus(); });
   server->on("/api/recent", HTTP_GET, [this] { handleRecentBooksData(); });
   server->on("/api/recent", HTTP_DELETE, [this] { handleRecentBookDelete(); });
+  server->on("/api/recent-listened", HTTP_GET, [this] { handleRecentListenedData(); });
   server->on("/api/dashboard-stats", HTTP_GET, [this] { handleDashboardStats(); });
   server->on("/api/device-identity", HTTP_GET, [this] { handleDeviceIdentityGet(); });
   server->on("/api/device-identity", HTTP_POST, [this] { handleDeviceIdentityPost(); });
@@ -914,6 +919,71 @@ void LocalServer::handleRecentBookDelete() const {
   RECENT_BOOKS.loadFromFile();
   RECENT_BOOKS.removeBook(path.c_str());
   server->send(200, "application/json", "{\"ok\":true}");
+}
+
+namespace {
+/** `path` as a URL query value (RFC 3986 unreserved characters kept). */
+String urlQueryValue(const std::string& path) {
+  static const char hex[] = "0123456789ABCDEF";
+  String out;
+  for (const unsigned char c : path) {
+    if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '/') {
+      out += static_cast<char>(c);
+    } else {
+      out += '%';
+      out += hex[c >> 4];
+      out += hex[c & 15];
+    }
+  }
+  return out;
+}
+}  // namespace
+
+void LocalServer::handleRecentListenedData() const {
+#if INX_HAS_AUDIO_MODULE
+  // The audiobooks listened to recently (AudioPlayer's recent list: books on the card, downloads and
+  // streams), with the listening figures, for the dashboard's Recently Listened panel.
+  JsonDocument doc;
+  doc["available"] = true;
+  const ListeningLog::Summary summary = ListeningLog::summary();
+  JsonObject stats = doc["stats"].to<JsonObject>();
+  stats["todaySeconds"] = summary.todaySeconds;
+  stats["weekSeconds"] = summary.weekSeconds;
+  stats["totalSeconds"] = summary.totalSeconds;
+  stats["finished"] = summary.finished;
+  stats["streak"] = summary.streak;
+  JsonArray books = doc["books"].to<JsonArray>();
+  for (const AudioPlayer::RecentAudiobook& r : AudioPlayer::recentAudiobooks()) {
+    JsonObject o = books.add<JsonObject>();
+    o["title"] = r.title;
+    o["author"] = r.author;
+    o["positionMs"] = r.positionMs;
+    o["durationMs"] = r.durationMs;
+    if (r.durationMs > 0) {
+      o["progress"] = std::min(1.0, static_cast<double>(r.positionMs) / r.durationMs);
+    } else {
+      o["progress"] = nullptr;
+    }
+    o["source"] = r.path.empty() ? "audiobookshelf" : "card";
+    if (!r.path.empty()) o["path"] = r.path;
+    if (!r.itemId.empty()) o["itemId"] = r.itemId;
+    bool cover = false;
+    if (!r.coverPath.empty()) {
+      SdIoMutex::Lock lock;
+      cover = SdMan.exists(r.coverPath.c_str());
+    }
+    if (cover) {
+      o["coverUrl"] = String("/download?path=") + urlQueryValue(r.coverPath) + "&inline=1";
+    } else {
+      o["coverUrl"] = nullptr;
+    }
+  }
+  String body;
+  serializeJson(doc, body);
+  server->send(200, "application/json", body);
+#else
+  server->send(200, "application/json", "{\"available\":false}");
+#endif
 }
 
 void LocalServer::handleRecentBooksData() const {
@@ -1996,7 +2066,20 @@ void LocalServer::handleRename() const {
 
   INX_SERIAL.printf("[%lu] [WEB] Renaming %s -> %s\n", millis(), itemPath.c_str(), newPath.c_str());
 
-  if (!SdMan.rename(itemPath.c_str(), newPath.c_str())) {
+  // A change of case only: FAT finds the new name as the item itself, so SdFat refuses the rename.
+  // Go through a temporary name.
+  bool renamed;
+  if (strcasecmp(newName.c_str(), itemName.c_str()) == 0) {
+    const String temporary = parentPath + "/.rename-" + String(millis());
+    renamed = SdMan.rename(itemPath.c_str(), temporary.c_str());
+    if (renamed && !SdMan.rename(temporary.c_str(), newPath.c_str())) {
+      SdMan.rename(temporary.c_str(), itemPath.c_str());
+      renamed = false;
+    }
+  } else {
+    renamed = SdMan.rename(itemPath.c_str(), newPath.c_str());
+  }
+  if (!renamed) {
     INX_SERIAL.printf("[%lu] [WEB] Failed to rename: %s\n", millis(), itemPath.c_str());
     server->send(500, "text/plain", "Failed to rename item");
     return;

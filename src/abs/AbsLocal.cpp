@@ -10,6 +10,7 @@
 #include <ArduinoJson.h>
 #include <SDCardManager.h>
 
+#include "audio/AudioSource.h"
 #include "system/AudioPlayer.h"
 #include "util/SdIoMutex.h"
 
@@ -34,7 +35,10 @@ std::string safeName(const std::string& name) {
   return out.empty() ? "Audiobook" : out;
 }
 
-std::string metaPath(const std::string& folder) { return folder + "/" + META_FILE; }
+/** A folder's .abs.json, or a single file's sidecar next to it (<file>.abs.json). */
+std::string metaPath(const std::string& folder) {
+  return AudioSource::isAudioFile(folder) ? folder + META_FILE : folder + "/" + META_FILE;
+}
 
 }  // namespace
 
@@ -56,6 +60,7 @@ bool read(const std::string& folder, BookMeta& out) {
   out.author = doc["author"] | "";
   out.durationMs = doc["durationMs"] | 0u;
   out.complete = doc["complete"] | false;
+  out.linked = doc["linked"] | false;
   for (JsonObject t : doc["tracks"].as<JsonArray>()) {
     Abs::Track track;
     track.index = t["index"] | 0;
@@ -77,6 +82,7 @@ bool write(const BookMeta& meta) {
   doc["author"] = meta.author;
   doc["durationMs"] = meta.durationMs;
   doc["complete"] = meta.complete;
+  if (meta.linked) doc["linked"] = true;
   JsonArray tracks = doc["tracks"].to<JsonArray>();
   for (const Abs::Track& track : meta.tracks) {
     JsonObject t = tracks.add<JsonObject>();
@@ -96,7 +102,7 @@ bool write(const BookMeta& meta) {
   std::string text;
   serializeJsonPretty(doc, text);
   SdIoMutex::Lock lock;
-  SdMan.mkdir(meta.folder.c_str());
+  if (!AudioSource::isAudioFile(meta.folder)) SdMan.mkdir(meta.folder.c_str());
   FsFile file = SdMan.open(metaPath(meta.folder).c_str(), O_WRONLY | O_CREAT | O_TRUNC);
   if (!file) return false;
   const bool ok = file.write(text.data(), text.size()) == text.size();
@@ -118,7 +124,12 @@ std::vector<std::string> bookFolders() {
     entry.getName(name, sizeof(name));
     const bool isDirectory = entry.isDirectory();
     entry.close();
-    if (isDirectory && name[0] != '.') folders.push_back(std::string(AudioPlayer::BOOKS_DIRECTORY) + "/" + name);
+    if (name[0] == '.') continue;
+    const std::string path = std::string(AudioPlayer::BOOKS_DIRECTORY) + "/" + name;
+    // Folders (downloads, linked folders) and single files that have a sidecar (linked).
+    if (isDirectory || (AudioSource::isAudioFile(name) && SdMan.exists(metaPath(path).c_str()))) {
+      folders.push_back(path);
+    }
   }
   dir.close();
   return folders;
@@ -174,6 +185,8 @@ uint64_t localSize(const BookMeta& meta, const Abs::Track& track) {
 
 bool remove(const BookMeta& meta) {
   SdIoMutex::Lock lock;
+  // A linked book's files are the user's: only the link goes.
+  if (meta.linked) return SdMan.remove(metaPath(meta.folder).c_str());
   bool ok = true;
   for (const Abs::Track& track : meta.tracks) {
     const std::string path = meta.folder + "/" + track.filename;

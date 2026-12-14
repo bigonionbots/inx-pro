@@ -50,6 +50,15 @@ std::string duration(const uint64_t seconds) {
   return text;
 }
 
+/** A position in a book: "12:34:56". */
+std::string clock(const uint32_t ms) {
+  const uint32_t t = ms / 1000;
+  char text[16];
+  snprintf(text, sizeof(text), "%lu:%02lu:%02lu", static_cast<unsigned long>(t / 3600),
+           static_cast<unsigned long>(t / 60 % 60), static_cast<unsigned long>(t % 60));
+  return text;
+}
+
 int64_t dayNumber(const uint32_t dateKey) {
   int year = static_cast<int>(dateKey / 10000);
   const unsigned month = dateKey / 100 % 100;
@@ -85,7 +94,19 @@ ListeningStatsActivity::Figures fromLocal(const ListeningLog::Stats& stats) {
   }
   std::vector<ListeningLog::BookTotal> books = stats.books;
   std::sort(books.begin(), books.end(), [](const auto& a, const auto& b) { return a.seconds > b.seconds; });
-  for (const ListeningLog::BookTotal& b : books) f.books.push_back({b.title, b.author, b.seconds});
+  for (const ListeningLog::BookTotal& b : books) {
+    if (b.seconds > 0) f.books.push_back({b.title, b.author, b.seconds});
+    if (b.finishedDateKey) ++f.finished;
+  }
+  for (const ListeningLog::LocalSession& r : stats.recent) {
+    char detail[96];
+    snprintf(detail, sizeof(detail), "%02lu/%02lu %02u:%02u-%02u:%02u   %s -> %s",
+             static_cast<unsigned long>(r.dateKey / 100 % 100), static_cast<unsigned long>(r.dateKey % 100),
+             r.startMinute / 60, r.startMinute % 60, r.endMinute / 60, r.endMinute % 60, clock(r.fromMs).c_str(),
+             clock(r.toMs).c_str());
+    f.sessions.push_back({r.title, detail, r.seconds});
+  }
+  f.local = true;
   return f;
 }
 
@@ -225,12 +246,12 @@ void ListeningStatsActivity::render() {
   y += TAB_HEIGHT + 2 * GAP;
 
   if (!serverView) {
-    renderFigures(y, local, false);
+    renderFigures(y, local);
   } else if (server->loaded) {
     xSemaphoreTake(server->lock, portMAX_DELAY);
     const Figures figures = server->figures;
     xSemaphoreGive(server->lock);
-    renderFigures(y, figures, true);
+    renderFigures(y, figures);
   } else {
     const std::string text = server->busy ? "Loading from Audiobookshelf..." : server->error;
     renderer.text.render(font, MARGIN, y, renderer.text.truncate(font, text.c_str(), inner).c_str());
@@ -238,7 +259,43 @@ void ListeningStatsActivity::render() {
   renderer.displayBuffer();
 }
 
-void ListeningStatsActivity::renderFigures(int y, const Figures& figures, const bool withSessions) {
+namespace {
+
+/** Day of the month of a day number (the inverse of dayNumber()). */
+unsigned dayOfMonth(const int64_t number) {
+  const int64_t civil = number + 719468;
+  const int64_t era = (civil >= 0 ? civil : civil - 146096) / 146097;
+  const unsigned dayOfEra = static_cast<unsigned>(civil - era * 146097);
+  const unsigned yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365;
+  const unsigned dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
+  const unsigned monthPart = (5 * dayOfYear + 2) / 153;
+  return dayOfYear - (153 * monthPart + 2) / 5 + 1;
+}
+
+/** Bars over a baseline, the tallest at `height`, a label under each (null: none). */
+void bars(const GfxRenderer& renderer, const int x, const int y, const int width, const int height,
+          const uint32_t* values, const int count, const std::string* labels) {
+  constexpr int smallFont = LIBRON_10_FONT_ID;
+  uint32_t most = 1;
+  for (int i = 0; i < count; ++i) most = std::max(most, values[i]);
+  const int slot = width / count;
+  const int barWidth = std::max(4, slot - 8);
+  const int baseY = y + height;
+  for (int i = 0; i < count; ++i) {
+    const int bx = x + i * slot + (slot - barWidth) / 2;
+    const int h = static_cast<int>(static_cast<uint64_t>(height) * values[i] / most);
+    if (h > 0) renderer.rectangle.fill(bx, baseY - h, barWidth, h, true);
+    if (labels && !labels[i].empty()) {
+      const int labelW = renderer.text.getWidth(smallFont, labels[i].c_str());
+      renderer.text.render(smallFont, x + i * slot + (slot - labelW) / 2, baseY + 6, labels[i].c_str());
+    }
+  }
+  renderer.line.render(x, baseY, x + width, baseY, true);
+}
+
+}  // namespace
+
+void ListeningStatsActivity::renderFigures(int y, const Figures& figures) {
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
   const int inner = width - 2 * MARGIN;
@@ -246,92 +303,117 @@ void ListeningStatsActivity::renderFigures(int y, const Figures& figures, const 
   constexpr int smallFont = LIBRON_10_FONT_ID;
   const int lineHeight = renderer.text.getLineHeight(font);
   const int smallLine = renderer.text.getLineHeight(smallFont);
+  const bool landscape = width > height;
 
-  // Today, the last 7 days and the total, side by side.
+  if (figures.books.empty() && figures.sessions.empty() && figures.totalSeconds == 0) {
+    renderer.text.render(font, MARGIN, y, "No listening yet.");
+    return;
+  }
+
+  // The totals, side by side: today, the last 7 days, all time; this device adds books finished
+  // and the streak (days in a row with listening, up to today or yesterday).
   const uint32_t today = chartToday(figures);
   const int64_t todayNumber = today ? dayNumber(today) : 0;
   uint64_t week = 0;
   for (const auto& d : figures.days) {
     if (today && todayNumber - dayNumber(d.first) < 7 && dayNumber(d.first) <= todayNumber) week += d.second;
   }
-  const struct {
+  uint32_t streak = 0;
+  if (today) {
+    int64_t expect = todayNumber;
+    for (auto it = figures.days.rbegin(); it != figures.days.rend(); ++it) {
+      if (it->second == 0) continue;
+      const int64_t day = dayNumber(it->first);
+      if (day > expect) continue;
+      if (streak == 0 && day == todayNumber - 1) expect = day;  // nothing yet today
+      if (day != expect) break;
+      ++streak;
+      --expect;
+    }
+  }
+  struct Total {
+    std::string value;
     const char* label;
-    uint64_t seconds;
-  } totals[] = {{"Today", figures.todaySeconds}, {"Last 7 days", week}, {"Total", figures.totalSeconds}};
-  const int column = inner / 3;
-  for (int i = 0; i < 3; ++i) {
-    const int x = MARGIN + i * column;
-    renderer.text.render(font, x, y, duration(totals[i].seconds).c_str(), true, EpdFontFamily::BOLD);
+  };
+  std::vector<Total> totals = {{duration(figures.todaySeconds), "Today"},
+                               {duration(week), "Last 7 days"},
+                               {duration(figures.totalSeconds), "Total"}};
+  if (figures.local) {
+    totals.push_back({std::to_string(figures.finished), "Books finished"});
+    totals.push_back({std::to_string(streak) + (streak == 1 ? " day" : " days"), "Streak"});
+  }
+  const int column = inner / static_cast<int>(totals.size());
+  for (size_t i = 0; i < totals.size(); ++i) {
+    const int x = MARGIN + static_cast<int>(i) * column;
+    renderer.text.render(font, x, y, totals[i].value.c_str(), true, EpdFontFamily::BOLD);
     renderer.text.render(smallFont, x, y + lineHeight + 2, totals[i].label);
   }
   y += lineHeight + smallLine + 3 * GAP;
 
-  // A bar per day, the last two weeks; today at the right.
+  // Left (or top): the last 14 days, then by weekday over every day kept.
+  const int chartsWidth = landscape ? inner * 11 / 20 : inner;
+  const int listX = landscape ? MARGIN + chartsWidth + 3 * GAP : MARGIN;
+  const int listWidth = landscape ? inner - chartsWidth - 3 * GAP : inner;
+  int chartY = y;
+  const int chartHeight = landscape ? 110 : CHART_HEIGHT;
   if (today) {
+    renderer.text.render(smallFont, MARGIN, chartY, "LAST 14 DAYS", true, EpdFontFamily::BOLD);
+    chartY += smallLine + GAP;
     uint32_t perDay[CHART_DAYS] = {};
-    uint32_t most = 1;
+    std::string labels[CHART_DAYS];
     for (const auto& d : figures.days) {
       const int64_t back = todayNumber - dayNumber(d.first);
-      if (back < 0 || back >= CHART_DAYS) continue;
-      perDay[CHART_DAYS - 1 - back] = d.second;
+      if (back >= 0 && back < CHART_DAYS) perDay[CHART_DAYS - 1 - back] = d.second;
     }
-    for (const uint32_t s : perDay) most = std::max(most, s);
-    const int slot = inner / CHART_DAYS;
-    const int barWidth = std::max(4, slot - 8);
-    const int baseY = y + CHART_HEIGHT;
     for (int i = 0; i < CHART_DAYS; ++i) {
-      const int x = MARGIN + i * slot + (slot - barWidth) / 2;
-      const int h = static_cast<int>(static_cast<uint64_t>(CHART_HEIGHT) * perDay[i] / most);
-      if (h > 0) renderer.rectangle.fill(x, baseY - h, barWidth, h, true);
-      // Day of the month under every other bar (and today's).
-      if (i % 2 == (CHART_DAYS - 1) % 2) {
-        const int64_t number = todayNumber - (CHART_DAYS - 1 - i);
-        // Back from a day number to its day of the month (the inverse of dayNumber()).
-        const int64_t civil = number + 719468;
-        const int64_t era = (civil >= 0 ? civil : civil - 146096) / 146097;
-        const unsigned dayOfEra = static_cast<unsigned>(civil - era * 146097);
-        const unsigned yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365;
-        const unsigned dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
-        const unsigned monthPart = (5 * dayOfYear + 2) / 153;
-        const unsigned dayOfMonth = dayOfYear - (153 * monthPart + 2) / 5 + 1;
-        const std::string label = std::to_string(dayOfMonth);
-        const int labelW = renderer.text.getWidth(smallFont, label.c_str());
-        renderer.text.render(smallFont, MARGIN + i * slot + (slot - labelW) / 2, baseY + 6, label.c_str());
-      }
+      if (i % 2 == (CHART_DAYS - 1) % 2) labels[i] = std::to_string(dayOfMonth(todayNumber - (CHART_DAYS - 1 - i)));
     }
-    renderer.line.render(MARGIN, baseY, MARGIN + inner, baseY, true);
-    y = baseY + smallLine + 3 * GAP;
+    bars(renderer, MARGIN, chartY, chartsWidth, chartHeight, perDay, CHART_DAYS, labels);
+    chartY += chartHeight + smallLine + 2 * GAP;
+
+    uint32_t perWeekday[7] = {};  // Monday first
+    for (const auto& d : figures.days) {
+      const int64_t number = dayNumber(d.first);
+      const int weekday = static_cast<int>(((number % 7) + 7 + 3) % 7);  // 1970-01-01 was a Thursday
+      perWeekday[weekday] += d.second;
+    }
+    const std::string names[7] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+    if (chartY + smallLine + GAP + chartHeight + smallLine <= height) {
+      renderer.text.render(smallFont, MARGIN, chartY, "BY WEEKDAY", true, EpdFontFamily::BOLD);
+      chartY += smallLine + GAP;
+      bars(renderer, MARGIN, chartY, chartsWidth, chartHeight, perWeekday, 7, names);
+      chartY += chartHeight + smallLine + 2 * GAP;
+    }
   } else {
-    renderer.text.render(smallFont, MARGIN, y, "Set the clock (Wi-Fi time sync) to see listening by day.");
-    y += smallLine + 2 * GAP;
+    renderer.text.render(smallFont, MARGIN, chartY, "Set the clock (Wi-Fi time sync) to see listening by day.");
+    chartY += smallLine + 2 * GAP;
   }
 
+  // Right (or below): the most listened books and the recent sessions.
+  int listY = landscape ? y : chartY;
+  const int rowHeight = landscape ? 58 : ROW_HEIGHT;
   const auto rows = [&](const char* label, const std::vector<Figures::Row>& list, const size_t shown) {
-    if (list.empty() || y + 40 + ROW_HEIGHT > height) return;
-    renderer.text.render(smallFont, MARGIN, y + 8, label, true, EpdFontFamily::BOLD);
-    y += 40;
-    for (size_t i = 0; i < std::min(shown, list.size()) && y + ROW_HEIGHT <= height; ++i) {
+    if (list.empty() || listY + 40 + rowHeight > height) return;
+    renderer.text.render(smallFont, listX, listY + 8, label, true, EpdFontFamily::BOLD);
+    listY += 40;
+    for (size_t i = 0; i < std::min(shown, list.size()) && listY + rowHeight <= height; ++i) {
       const Figures::Row& row = list[i];
       const std::string time = duration(row.seconds);
       const int timeW = renderer.text.getWidth(font, time.c_str());
-      const int textW = inner - timeW - GAP;
-      renderer.text.render(font, MARGIN, y + 6, renderer.text.truncate(font, row.title.c_str(), textW).c_str(), true,
+      const int textW = listWidth - timeW - GAP;
+      renderer.text.render(font, listX, listY + 4, renderer.text.truncate(font, row.title.c_str(), textW).c_str(), true,
                            EpdFontFamily::BOLD);
-      renderer.text.render(font, MARGIN + inner - timeW, y + 6, time.c_str());
+      renderer.text.render(font, listX + listWidth - timeW, listY + 4, time.c_str());
       if (!row.detail.empty()) {
-        renderer.text.render(smallFont, MARGIN, y + 10 + lineHeight,
-                             renderer.text.truncate(smallFont, row.detail.c_str(), textW).c_str());
+        renderer.text.render(smallFont, listX, listY + 8 + lineHeight,
+                             renderer.text.truncate(smallFont, row.detail.c_str(), listWidth).c_str());
       }
-      y += ROW_HEIGHT;
+      listY += rowHeight;
     }
-    y += GAP;
+    listY += GAP;
   };
-  if (figures.books.empty() && figures.sessions.empty()) {
-    renderer.text.render(font, MARGIN, y, "No listening yet.");
-    return;
-  }
-  rows("MOST LISTENED", figures.books, BOOKS_SHOWN);
-  if (withSessions) rows("RECENT SESSIONS", figures.sessions, SESSIONS_SHOWN);
+  rows("MOST LISTENED", figures.books, landscape ? 3 : BOOKS_SHOWN);
+  rows("RECENT SESSIONS", figures.sessions, SESSIONS_SHOWN);
 }
 
 #endif  // INX_HAS_AUDIO_MODULE

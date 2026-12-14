@@ -12,17 +12,18 @@
 #include "activity/page/components/global/Paginator.h"
 #include "activity/page/components/global/PopUp.h"
 #include "activity/page/components/global/Toggle.h"
+#include "activity/page/components/widget/Listening.h"
 #include "activity/settings/BaseCarouselActivity.h"
+#include "activity/settings/BaseDescriptionActivity.h"
 #include "activity/settings/BaseHeatmapActivity.h"
 #include "activity/settings/BaseLibraryActivity.h"
-#include "activity/settings/BaseDescriptionActivity.h"
 #include "activity/settings/BaseTemperatureActivity.h"
 #include "activity/settings/SettingsListLayout.h"
 #include "activity/util/KeyboardEntryActivity.h"
 #include "images/LibraryFilterLeft.h"
 #include "images/LibraryFilterRight.h"
-#include "images/ThemeBorder.h"
 #include "images/Setting.h"
+#include "images/ThemeBorder.h"
 #include "state/HomeTheme.h"
 #include "state/SystemSetting.h"
 #include "system/Fonts.h"
@@ -435,9 +436,15 @@ int widgetOptionCount(const HomeTheme::Layout layout, const bool sleepTheme) {
 #endif
   }
   static constexpr HomeTheme::Widget homeOptions[] = {
-      HomeTheme::Widget::Empty, HomeTheme::Widget::RecentGrid, HomeTheme::Widget::Flow,
-      HomeTheme::Widget::VerticalBookshelf, HomeTheme::Widget::Carousel, HomeTheme::Widget::Shortcuts,
-      HomeTheme::Widget::Clock, HomeTheme::Widget::Recent, HomeTheme::Widget::Description,
+      HomeTheme::Widget::Empty,
+      HomeTheme::Widget::RecentGrid,
+      HomeTheme::Widget::Flow,
+      HomeTheme::Widget::VerticalBookshelf,
+      HomeTheme::Widget::Carousel,
+      HomeTheme::Widget::Shortcuts,
+      HomeTheme::Widget::Clock,
+      HomeTheme::Widget::Recent,
+      HomeTheme::Widget::Description,
 #if FREEINK_DEVICE_STICKY
       HomeTheme::Widget::Temperature,
 #endif
@@ -445,9 +452,19 @@ int widgetOptionCount(const HomeTheme::Layout layout, const bool sleepTheme) {
 #if FREEINK_DEVICE_STICKY
       HomeTheme::Widget::Humidity,
 #endif
-      HomeTheme::Widget::TodaysReading, HomeTheme::Widget::TodaysStat, HomeTheme::Widget::Favorites, HomeTheme::Widget::Heatmap,
-      HomeTheme::Widget::Library, HomeTheme::Widget::Statistics, HomeTheme::Widget::Streaks,
+      HomeTheme::Widget::TodaysReading,
+      HomeTheme::Widget::TodaysStat,
+      HomeTheme::Widget::Favorites,
+      HomeTheme::Widget::Heatmap,
+      HomeTheme::Widget::Library,
+      HomeTheme::Widget::Statistics,
+      HomeTheme::Widget::Streaks,
       HomeTheme::Widget::Image,
+#if INX_HAS_AUDIO_MODULE
+      HomeTheme::Widget::RecentlyListened,
+      HomeTheme::Widget::NowPlaying,
+      HomeTheme::Widget::ListeningStats,
+#endif
   };
   int count = 0;
   for (const HomeTheme::Widget widget : homeOptions) {
@@ -485,14 +502,19 @@ HomeTheme::Widget widgetOptionAt(const HomeTheme::Layout layout, const bool slee
 #if FREEINK_DEVICE_STICKY
       HomeTheme::Widget::Humidity,
 #endif
-    HomeTheme::Widget::TodaysReading,
-    HomeTheme::Widget::TodaysStat,
-    HomeTheme::Widget::Favorites,
-    HomeTheme::Widget::Heatmap,
-    HomeTheme::Widget::Library,
-    HomeTheme::Widget::Statistics,
-    HomeTheme::Widget::Streaks,
-    HomeTheme::Widget::Image,
+      HomeTheme::Widget::TodaysReading,
+      HomeTheme::Widget::TodaysStat,
+      HomeTheme::Widget::Favorites,
+      HomeTheme::Widget::Heatmap,
+      HomeTheme::Widget::Library,
+      HomeTheme::Widget::Statistics,
+      HomeTheme::Widget::Streaks,
+      HomeTheme::Widget::Image,
+#if INX_HAS_AUDIO_MODULE
+      HomeTheme::Widget::RecentlyListened,
+      HomeTheme::Widget::NowPlaying,
+      HomeTheme::Widget::ListeningStats,
+#endif
   };
   if (layout == HomeTheme::Layout::OneByOne && !sleepTheme) {
     if (index < 0 || index >= static_cast<int>(sizeof(oneByOneOptions) / sizeof(oneByOneOptions[0]))) {
@@ -1311,6 +1333,15 @@ void ThemePickerActivity::renderWidgetPreview(const HomeTheme::Widget widget, co
       break;
     case HomeTheme::Widget::RecentGrid:
       recentGrid_.preview(x, y, width, height);
+      break;
+    case HomeTheme::Widget::RecentlyListened:
+      RecentlyListened(renderer).preview(x, y, width, height);
+      break;
+    case HomeTheme::Widget::NowPlaying:
+      NowPlaying(renderer).preview(x, y, width, height);
+      break;
+    case HomeTheme::Widget::ListeningStats:
+      ListeningStatsTile(renderer).preview(x, y, width, height);
       break;
     case HomeTheme::Widget::Flow:
       flow_.preview(x, y, width, height, layout_ == HomeTheme::Layout::OneByOne);

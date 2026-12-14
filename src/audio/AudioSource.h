@@ -21,6 +21,7 @@
 
 #include "AudioChapter.h"
 #include "AudioFile.h"
+#include "AudioTags.h"
 
 class AudioSource {
  public:
@@ -47,6 +48,8 @@ class AudioSource {
     (void)png;
     return false;
   }
+  /** The file's text tags (empty fields where it has none). */
+  const AudioTags& tags() const { return tags_; }
   /** Why open() failed, for the player's message line. */
   const std::string& error() const { return error_; }
 
@@ -56,6 +59,7 @@ class AudioSource {
 
  protected:
   std::string error_;
+  AudioTags tags_;
 };
 
 #endif  // INX_HAS_AUDIO_MODULE

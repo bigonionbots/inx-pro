@@ -38,6 +38,16 @@
 #include "images/SortAsc.h"
 #include "images/SortDesc.h"
 #include "state/BookState.h"
+#if INX_HAS_AUDIO_MODULE
+constexpr bool kHasAudiobooks = true;
+#include "audio/AudiobookIndex.h"
+#include "system/AudioPlayer.h"
+
+extern void onGoToAudiobooksFrom(const std::function<void()>& onBack);
+extern void onGoToAudiobookDetails(const std::string& path);
+#else
+constexpr bool kHasAudiobooks = false;
+#endif
 #include "state/EpubNotesIndex.h"
 #include "state/RecentBooks.h"
 #include "state/Session.h"
@@ -516,6 +526,11 @@ void Library::onEnter() {
       case SystemSetting::LIBRARY_VIEW_FINISHED:
         stateFilter = StateFilter::Finished;
         break;
+#if INX_HAS_AUDIO_MODULE
+      case SystemSetting::LIBRARY_VIEW_AUDIOBOOKS:
+        stateFilter = StateFilter::Audiobooks;
+        break;
+#endif
       case SystemSetting::LIBRARY_VIEW_AUTHORS:
         stateFilter = StateFilter::Metadata;
         metadataKind_ = MetadataIndex::Kind::Authors;
@@ -616,6 +631,34 @@ void Library::load() {
       }
     }
     books.clear();
+  } else if (stateFilter == StateFilter::Audiobooks) {
+#if INX_HAS_AUDIO_MODULE
+    // The audiobooks: one item per book (a file, or a folder of tracks), from the audiobook index,
+    // with its cover and how far it has been listened to.
+    std::unordered_map<std::string, float> listened;
+    for (const AudioPlayer::RecentAudiobook& recent : AudioPlayer::recentAudiobooks()) {
+      if (recent.path.empty() || recent.durationMs == 0) continue;
+      listened[AudiobookIndex::canonicalPath(recent.path)] =
+          std::min(100.0f, 100.0f * static_cast<float>(recent.positionMs) / static_cast<float>(recent.durationMs));
+    }
+    for (const AudiobookIndex::Book& audiobook : AudiobookIndex::books()) {
+      LibraryIndex::Book item;
+      item.type = LibraryIndex::Book::Type::BOOK;
+      item.path = audiobook.path;
+      item.title = audiobook.title;
+      item.author = audiobook.author;
+      item.folder = AudiobookIndex::DIRECTORY;
+      item.thumbnailPath = audiobook.coverPath;
+      item.hasMetadata = true;
+      const auto progress = listened.find(audiobook.path);
+      if (progress != listened.end()) {
+        item.progressPercent = progress->second;
+        item.progressCached = true;
+      }
+      items.push_back(std::move(item));
+    }
+#endif
+    books.clear();
   } else if (stateFilter == StateFilter::Metadata) {
     std::vector<MetadataIndex::Group> groups;
     if (metadataGroupKey_.empty()) {
@@ -688,8 +731,6 @@ void Library::load() {
                 items.end());
     books.clear();
   } else if (hasMetadataFilter) {
-
-
     if (!LibraryIndex::search("", items, LibraryIndex::all)) return;
     items.erase(std::remove_if(items.begin(), items.end(), [](const LibraryIndex::Book& item) {
                   return item.type != LibraryIndex::Book::Type::BOOK;
@@ -871,6 +912,24 @@ void Library::open(const int index) {
     rememberPage();
     onGoToLibrary(item.path);
   } else {
+#if INX_HAS_AUDIO_MODULE
+    if (stateFilter == StateFilter::Audiobooks) {
+      AudiobookIndex::Book audiobook;
+      if (!AudiobookIndex::find(item.path, audiobook)) return;
+      AudioPlayer::Book book;
+      book.path = audiobook.path;
+      book.title = audiobook.title;
+      book.folder = audiobook.folder;
+      book.absItemId = audiobook.absItemId;
+      book.author = audiobook.author;
+      book.coverPath = audiobook.coverPath;
+      book.durationMs = audiobook.durationMs;
+      rememberPage();
+      AudioPlayer::open(book);  // resumes at its saved place; the player shows why if it cannot
+      onGoToAudiobooksFrom([] { onGoToLibrary("/"); });
+      return;
+    }
+#endif
     const std::string libraryPath = path;
     openReaderFromCallback(item.path, [libraryPath] { onGoToLibrary(libraryPath); });
   }
@@ -1151,6 +1210,9 @@ void Library::title() const {
     case StateFilter::Plugin:
       heading = pluginMenu_.label.empty() ? "Library" : pluginMenu_.label.c_str();
       break;
+    case StateFilter::Audiobooks:
+      heading = "Audiobooks";
+      break;
     case StateFilter::None:
       if (allBooksMode) heading = "All books";
       break;
@@ -1169,8 +1231,16 @@ void Library::title() const {
 
 void Library::select(const int index, const bool longPress) {
   if (index < 0 || index >= static_cast<int>(items.size())) return;
-  if (longPress && (items[static_cast<size_t>(index)].type == LibraryIndex::Book::Type::BOOK ||
-                    isDeletableFolder(items[static_cast<size_t>(index)]))) {
+#if INX_HAS_AUDIO_MODULE
+  if (longPress && stateFilter == StateFilter::Audiobooks) {
+    rememberPage();
+    onGoToAudiobookDetails(items[static_cast<size_t>(index)].path);
+    return;
+  }
+#endif
+  if (longPress && stateFilter != StateFilter::Audiobooks &&
+      (items[static_cast<size_t>(index)].type == LibraryIndex::Book::Type::BOOK ||
+       isDeletableFolder(items[static_cast<size_t>(index)]))) {
     popupBook = index;
     folderDeleteConfirm = false;
     sortOpen = false;
@@ -1577,7 +1647,9 @@ bool Library::handleSidebarInput() {
   }
   PluginManager::LibraryMenuLink pluginMenu;
   const bool hasPluginMenu = PluginManager::findLibraryMenuPlugin(pluginMenu);
-  const size_t sidebarItemCount = hasPluginMenu ? 9 : 8;
+  const size_t sidebarItemCount = (hasPluginMenu ? 9 : 8) + (kHasAudiobooks ? 1 : 0);
+  // Audiobooks is the last entry (after the plugin's, if any).
+  const int audiobooksItem = kHasAudiobooks ? (hasPluginMenu ? 9 : 8) : -1;
   if (mappedInput.hasTouch() && (mappedInput.wasTouchSwipeUp() || mappedInput.wasTouchSwipeDown())) {
     const int maxOffset = std::max(0, static_cast<int>(sidebarItemCount) - Sidebar::visibleRows(renderer));
     const int step = std::max(1, Sidebar::visibleRows(renderer) - 1);
@@ -1679,6 +1751,23 @@ bool Library::handleSidebarInput() {
     sidebarScrollOffset_ = 0;
     load();
     updateRequired = true;
+  } else if (item == audiobooksItem) {
+    discardOverlayFrame();
+    stateFilter = StateFilter::Audiobooks;
+    SETTINGS.libraryViewMode = SystemSetting::LIBRARY_VIEW_AUDIOBOOKS;
+    SETTINGS.saveToFile();
+    path = "/";
+    pluginMode_ = false;
+    metadataGroupKey_.clear();
+    allBooksMode = false;
+    sortOpen = false;
+    filterOpen = false;
+    popupBook = -1;
+    thumb.setPage(0);
+    sidebarOpen = false;
+    sidebarScrollOffset_ = 0;
+    load();
+    updateRequired = true;
   } else if (hasPluginMenu && item == 8) {
     discardOverlayFrame();
     pluginMenu_ = pluginMenu;
@@ -1705,11 +1794,15 @@ void Library::drawSidebar() const {
   PluginManager::LibraryMenuLink pluginMenu;
   const bool hasPluginMenu = PluginManager::findLibraryMenuPlugin(pluginMenu);
   const char* seriesLabel = LanguageManager::translateText("Series");
-  const char* labels[9] = {"All books", "Folders", "Favorites", "Reading", "Finished",
-                           "Authors", "Tags", seriesLabel, nullptr};
-  if (hasPluginMenu) labels[8] = pluginMenu.label.c_str();
+  const char* labels[10] = {"All books", "Folders", "Favorites", "Reading", "Finished",
+                            "Authors",   "Tags",    seriesLabel, nullptr,   nullptr};
+  int count = 8;
+  if (hasPluginMenu) labels[count++] = pluginMenu.label.c_str();
+#if INX_HAS_AUDIO_MODULE
+  labels[count++] = "Audiobooks";
+#endif
   Sidebar::renderFrame(renderer, "Library");
-  Sidebar::renderTextList(renderer, labels, hasPluginMenu ? 9 : 8, sidebarScrollOffset_);
+  Sidebar::renderTextList(renderer, labels, count, sidebarScrollOffset_);
 }
 
 navigation::Menu::Action Library::centerTap(const int tapX, const int tapY) const {

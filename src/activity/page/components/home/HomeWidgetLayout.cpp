@@ -199,6 +199,9 @@ HomeWidgetLayout::HomeWidgetLayout(GfxRenderer& renderer)
       imageWidget_(renderer),
       todaysReading_(renderer),
       todaysStat_(renderer),
+      recentlyListened_(renderer),
+      nowPlaying_(renderer),
+      listeningStats_(renderer),
       weeklyStatistics_(renderer),
       streaks_(renderer),
       favorites_(renderer),
@@ -281,6 +284,9 @@ bool HomeWidgetLayout::needsRefresh(const HomeTheme::Theme& theme) const {
 #endif
     if (theme.widgets[slot] == HomeTheme::Widget::TodaysReading && todaysReading_.needsRefresh()) return true;
     if (theme.widgets[slot] == HomeTheme::Widget::TodaysStat && todaysStat_.needsRefresh()) return true;
+    if (theme.widgets[slot] == HomeTheme::Widget::RecentlyListened && recentlyListened_.needsRefresh()) return true;
+    if (theme.widgets[slot] == HomeTheme::Widget::NowPlaying && nowPlaying_.needsRefresh()) return true;
+    if (theme.widgets[slot] == HomeTheme::Widget::ListeningStats && listeningStats_.needsRefresh()) return true;
     if (theme.widgets[slot] == HomeTheme::Widget::Heatmap && heatmap_.needsRefresh(HomeTheme::HeatmapView::Monthly))
       return true;
     if (theme.widgets[slot] == HomeTheme::Widget::Streaks && streaks_.needsRefresh()) return true;
@@ -542,6 +548,15 @@ void HomeWidgetLayout::renderSlot(const HomeTheme::Theme& theme, const int slot,
       weeklyStatistics_.render(bounds.x, bounds.y, bounds.width, bounds.height, compactWidgetLayout,
                                theme.carouselStyles[slot] == HomeTheme::CarouselStyle::Left,
                                theme.statisticsSummary[slot] != 0);
+      break;
+    case HomeTheme::Widget::RecentlyListened:
+      recentlyListened_.render(bounds.x, bounds.y, bounds.width, bounds.height);
+      break;
+    case HomeTheme::Widget::NowPlaying:
+      nowPlaying_.render(bounds.x, bounds.y, bounds.width, bounds.height);
+      break;
+    case HomeTheme::Widget::ListeningStats:
+      listeningStats_.render(bounds.x, bounds.y, bounds.width, bounds.height);
       break;
     case HomeTheme::Widget::Image:
       imageWidget_.render(bounds.x, bounds.y, bounds.width, bounds.height, theme.imagePaths[slot],
@@ -809,6 +824,9 @@ HomeWidgetLayout::HitResult HomeWidgetLayout::hitTest(const HomeTheme::Theme& th
     }
   }
 
+  const HitResult listening = listeningAt(theme, x, y);
+  if (listening.type != HitType::None) return listening;
+
   const int todaysReading = todaysReadingAt(theme, x, y);
   if (todaysReading >= 0) return {HitType::TodaysReading, todaysReading};
 
@@ -953,6 +971,33 @@ int HomeWidgetLayout::libraryAt(const HomeTheme::Theme& theme, const int x, cons
     if (library_.hitTest(x, y, bounds.x, bounds.y, bounds.width, bounds.height)) return slot;
   }
   return -1;
+}
+
+HomeWidgetLayout::HitResult HomeWidgetLayout::listeningAt(const HomeTheme::Theme& theme, const int x,
+                                                          const int y) const {
+  if (theme.layout == HomeTheme::Layout::Classic || theme.layout == HomeTheme::Layout::OneByOne) {
+    return {HitType::None, -1};
+  }
+  const Grid layout = grid(theme.layout);
+  for (int slot = 0; slot < HomeTheme::slotCount(theme.layout); ++slot) {
+    const Bounds b = slotBounds(layout, slot);
+    if (theme.widgets[slot] == HomeTheme::Widget::RecentlyListened) {
+      const int index = recentlyListened_.hitTest(x, y, b.x, b.y, b.width, b.height);
+      if (index >= 0) return {HitType::ListenedBook, index};
+    } else if (theme.widgets[slot] == HomeTheme::Widget::ListeningStats) {
+      if (listeningStats_.hitTest(x, y, b.x, b.y, b.width, b.height)) return {HitType::ListeningStats, slot};
+    } else if (theme.widgets[slot] == HomeTheme::Widget::NowPlaying) {
+      switch (nowPlaying_.hitTest(x, y, b.x, b.y, b.width, b.height)) {
+        case NowPlaying::Hit::PlayPause:
+          return {HitType::NowPlayingToggle, slot};
+        case NowPlaying::Hit::Open:
+          return {HitType::NowPlayingOpen, slot};
+        case NowPlaying::Hit::None:
+          break;
+      }
+    }
+  }
+  return {HitType::None, -1};
 }
 
 const char* HomeWidgetLayout::libraryFolder(const HomeTheme::Theme& theme, const int slot) const {

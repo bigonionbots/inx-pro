@@ -52,8 +52,13 @@
 #if INX_HAS_AUDIO_MODULE
 #include "abs/AbsClient.h"
 #include "abs/AbsCovers.h"
+#include "abs/AbsMatch.h"
 #include "abs/AbsQueue.h"
 #include "abs/AbsWifi.h"
+#include "activity/page/AudiobookDetailsActivity.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_BLE_HID_HOST
+void metalioWifiPreinit();
+#endif
 #include "activity/settings/AbsActivity.h"
 #include "activity/settings/AudioPlayerActivity.h"
 #include "activity/settings/ListeningStatsActivity.h"
@@ -454,10 +459,28 @@ void onGoToAudiobooks() {
   switchTo<AudioPlayerActivity>(render, input, [] { onGoToHome(); });
 }
 
+/** An audiobook's details (Library > Audiobooks, long-press); back returns to the Library. */
+void onGoToAudiobookDetails(const std::string& path) {
+  switchTo<AudiobookDetailsActivity>(render, input, path, [] { onGoToLibrary("/"); });
+}
+
+/** The player (its open book's Now Playing), and where back goes from it. */
+void onGoToAudiobooksFrom(const std::function<void()>& onBack) { switchTo<AudioPlayerActivity>(render, input, onBack); }
+
 /** Audiobook listening stats, from the Audiobooks page; back returns to that page. */
 void onGoToListeningStats() {
   switchTo<ListeningStatsActivity>(render, input,
                                    [] { switchTo<AudioPlayerActivity>(render, input, [] { onGoToHome(); }, true); });
+}
+
+/** The listening stats from the Home Listening Stats widget; back returns Home. */
+void onGoToListeningStatsFromHome() {
+  switchTo<ListeningStatsActivity>(render, input, [] { onGoToHome(); });
+}
+
+/** The listening stats from the Statistics page (its Listening entry); back returns there. */
+void onGoToListeningStatsFromStatistics() {
+  switchTo<ListeningStatsActivity>(render, input, [] { onGoToStatistics(); });
 }
 
 /** The T5's Audio module page; there is no module here, so the player stays. */
@@ -670,6 +693,10 @@ void setup() {
   // audiobook scatters strings, chapter lists and MP4 tables through it, which left the Wi-Fi driver
   // without DMA blocks on the T5. From 256 bytes up, PSRAM first.
   heap_caps_malloc_extmem_enable(256);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_BLE_HID_HOST
+  // The Wi-Fi driver, once and early, while internal RAM is in one piece (WifiInitMetalio.cpp).
+  metalioWifiPreinit();
+#endif
   AudioModule::begin();
   AudioLink::begin();
   AudioPlayer::begin();
@@ -776,6 +803,7 @@ void loop() {
     Abs::service();
     AbsCovers::service();
     AbsQueue::service();  // queued downloads run in the background, on the charger
+    AbsMatch::service();  // the library copy kept current while Wi-Fi is up; books on the card linked
   }
   // An audiobook keeps playing in the background while reading; queued downloads on the charger.
   const bool audioAwake = AudioPlayer::keepAwake() || AbsQueue::keepAwake();

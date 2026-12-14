@@ -31,6 +31,7 @@ constexpr const char* SESSIONS_FILE = "/.system/abs_sessions.json";
 constexpr size_t DAYS_KEPT = 400;
 constexpr size_t BOOKS_KEPT = 50;
 constexpr size_t SESSIONS_KEPT = 100;  // uploaded ones go first when there are more
+constexpr size_t RECENT_KEPT = 30;     // local sessions shown in the stats
 constexpr size_t UPLOADS_PER_SYNC = 4;
 /** Listening after a pause this long is a new session (the apps start one per play). */
 constexpr uint64_t SESSION_GAP_MS = 30ull * 60 * 1000;
@@ -56,9 +57,10 @@ Stats local;
 std::vector<Session> sessions;
 
 struct Clock {
-  uint32_t dateKey = 0;   // YYYYMMDD, local
-  uint64_t utcMs = 0;     // epoch
-  uint8_t dayOfWeek = 0;  // 0 = Sunday
+  uint32_t dateKey = 0;      // YYYYMMDD, local
+  uint64_t utcMs = 0;        // epoch
+  uint8_t dayOfWeek = 0;     // 0 = Sunday
+  uint16_t minuteOfDay = 0;  // local
 };
 
 int64_t daysFromCivil(int year, const unsigned month, const unsigned day) {
@@ -80,6 +82,7 @@ bool now(Clock& out) {
   out.dateKey = static_cast<uint32_t>(t.year) * 10000 + t.month * 100 + t.day;
   out.utcMs = static_cast<uint64_t>(localSeconds - SETTINGS.getTimeZoneOffsetMinutes() * 60LL) * 1000;
   out.dayOfWeek = static_cast<uint8_t>(((days % 7) + 7 + 4) % 7);  // 1970-01-01 was a Thursday
+  out.minuteOfDay = static_cast<uint16_t>(t.hour * 60 + t.minute);
   return true;
 }
 
@@ -138,7 +141,21 @@ void load() {
       book.author = b["author"] | "";
       book.seconds = b["s"] | 0u;
       book.lastDateKey = b["last"] | 0u;
+      book.finishedDateKey = b["fin"] | 0u;
       if (!book.key.empty()) local.books.push_back(book);
+    }
+    for (JsonObject r : doc["recent"].as<JsonArray>()) {
+      LocalSession session;
+      session.key = r["key"] | "";
+      session.title = r["title"] | "";
+      session.author = r["author"] | "";
+      session.dateKey = r["date"] | 0u;
+      session.startMinute = r["start"] | 0;
+      session.endMinute = r["end"] | 0;
+      session.seconds = r["s"] | 0u;
+      session.fromMs = r["from"] | 0u;
+      session.toMs = r["to"] | 0u;
+      if (!session.key.empty()) local.recent.push_back(session);
     }
   }
   doc.clear();
@@ -180,6 +197,20 @@ void saveStats() {
     o["author"] = b.author;
     o["s"] = b.seconds;
     o["last"] = b.lastDateKey;
+    if (b.finishedDateKey) o["fin"] = b.finishedDateKey;
+  }
+  JsonArray recent = doc["recent"].to<JsonArray>();
+  for (const LocalSession& r : local.recent) {
+    JsonObject o = recent.add<JsonObject>();
+    o["key"] = r.key;
+    o["title"] = r.title;
+    if (!r.author.empty()) o["author"] = r.author;
+    o["date"] = r.dateKey;
+    o["start"] = r.startMinute;
+    o["end"] = r.endMinute;
+    o["s"] = r.seconds;
+    o["from"] = r.fromMs;
+    o["to"] = r.toMs;
   }
   std::string text;
   serializeJson(doc, text);
@@ -211,11 +242,38 @@ void saveSessions() {
 /** Leftover milliseconds per book, so seconds are counted without losing the remainders. */
 uint32_t carryMs = 0;
 
-void addLocal(const BookInfo& book, const uint32_t listenedMs, const uint32_t dateKey) {
+/** The local session this listening belongs to: the newest, if it is this book's and recent, else a new one. */
+void addRecent(const BookInfo& book, const uint32_t seconds, const uint32_t listenedMs, const Clock& clock) {
+  LocalSession* current = local.recent.empty() ? nullptr : &local.recent.front();
+  const uint16_t gapMinutes = static_cast<uint16_t>(SESSION_GAP_MS / 60000);
+  if (current && (current->key != book.key || current->dateKey != clock.dateKey ||
+                  clock.minuteOfDay < current->endMinute || clock.minuteOfDay - current->endMinute > gapMinutes)) {
+    current = nullptr;
+  }
+  if (!current) {
+    LocalSession session;
+    session.key = book.key;
+    session.dateKey = clock.dateKey;
+    const uint16_t listenedMinutes = static_cast<uint16_t>(listenedMs / 60000);
+    session.startMinute = clock.minuteOfDay > listenedMinutes ? clock.minuteOfDay - listenedMinutes : 0;
+    session.fromMs = book.positionMs > listenedMs ? book.positionMs - listenedMs : 0;
+    local.recent.insert(local.recent.begin(), session);
+    if (local.recent.size() > RECENT_KEPT) local.recent.pop_back();
+    current = &local.recent.front();
+  }
+  current->title = book.title;
+  if (!book.author.empty()) current->author = book.author;
+  current->endMinute = clock.minuteOfDay;
+  current->seconds += seconds;
+  current->toMs = book.positionMs;
+}
+
+void addLocal(const BookInfo& book, const uint32_t listenedMs, const uint32_t dateKey, const Clock* clock) {
   carryMs += listenedMs;
   const uint32_t seconds = carryMs / 1000;
   carryMs %= 1000;
   if (seconds == 0) return;
+  if (clock) addRecent(book, seconds, listenedMs, *clock);
   local.totalSeconds += seconds;
   if (dateKey != 0) {
     if (!local.days.empty() && local.days.back().dateKey == dateKey) {
@@ -303,8 +361,13 @@ std::string sessionJson(const Session& s) {
   device["deviceId"] = deviceId();
   device["clientName"] = "Inx Pro";
   device["clientVersion"] = INX_VERSION;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  device["manufacturer"] = "Metalio";
+  device["model"] = "E-Ink4-Plus";
+#else
   device["manufacturer"] = "LilyGo";
   device["model"] = "T5 S3";
+#endif
   char date[11];
   snprintf(date, sizeof(date), "%04lu-%02lu-%02lu", static_cast<unsigned long>(s.dateKey / 10000),
            static_cast<unsigned long>(s.dateKey / 100 % 100), static_cast<unsigned long>(s.dateKey % 100));
@@ -333,7 +396,7 @@ void record(const BookInfo& book, const uint32_t listenedMs) {
   load();
   Clock clock;
   const bool dated = now(clock);
-  addLocal(book, listenedMs, dated ? clock.dateKey : 0);
+  addLocal(book, listenedMs, dated ? clock.dateKey : 0, dated ? &clock : nullptr);
   saveStats();
   // The server needs a date and a time for a session; without the clock only local stats count it.
   if (!book.itemId.empty() && dated) {
@@ -373,6 +436,61 @@ void uploaded(const std::string& id, const uint32_t listenedMs) {
 Stats stats() {
   load();
   return local;
+}
+
+Summary summary() {
+  load();
+  Summary out;
+  out.totalSeconds = local.totalSeconds;
+  for (const BookTotal& b : local.books) {
+    if (b.finishedDateKey) ++out.finished;
+  }
+  Clock clock;
+  if (!now(clock)) return out;
+  const auto dayOf = [](const uint32_t key) {
+    return daysFromCivil(static_cast<int>(key / 10000), key / 100 % 100, key % 100);
+  };
+  const int64_t today = dayOf(clock.dateKey);
+  for (const DayTotal& d : local.days) {
+    const int64_t back = today - dayOf(d.dateKey);
+    if (back < 0 || back >= 7) continue;
+    out.weekSeconds += d.seconds;
+    if (back == 0) out.todaySeconds = d.seconds;
+  }
+  int64_t expect = today;
+  for (auto it = local.days.rbegin(); it != local.days.rend(); ++it) {
+    if (it->seconds == 0) continue;
+    const int64_t day = dayOf(it->dateKey);
+    if (day > expect) continue;
+    if (out.streak == 0 && day == today - 1) expect = day;
+    if (day != expect) break;
+    ++out.streak;
+    --expect;
+  }
+  return out;
+}
+
+void finished(const BookInfo& book) {
+  if (book.key.empty()) return;
+  load();
+  Clock clock;
+  const uint32_t today = now(clock) ? clock.dateKey : 0;
+  for (BookTotal& b : local.books) {
+    if (b.key == book.key) {
+      if (b.finishedDateKey == 0) b.finishedDateKey = today ? today : b.lastDateKey;
+      saveStats();
+      return;
+    }
+  }
+  BookTotal entry;
+  entry.key = book.key;
+  entry.title = book.title;
+  entry.author = book.author;
+  entry.lastDateKey = today;
+  entry.finishedDateKey = today;
+  local.books.insert(local.books.begin(), entry);
+  if (local.books.size() > BOOKS_KEPT) local.books.pop_back();
+  saveStats();
 }
 
 }  // namespace ListeningLog

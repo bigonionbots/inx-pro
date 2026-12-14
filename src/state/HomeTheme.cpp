@@ -189,7 +189,7 @@ void ensureLoaded() {
 
 bool validLayout(const uint8_t value) { return value <= static_cast<uint8_t>(Layout::OneByFourThirdBottom30); }
 
-bool validWidget(const uint8_t value) { return value <= static_cast<uint8_t>(Widget::TodaysStat); }
+bool validWidget(const uint8_t value) { return value <= static_cast<uint8_t>(Widget::ListeningStats); }
 
 bool validBorder(const uint8_t value) {
   return value <= static_cast<uint8_t>(Border::Thick);
@@ -1324,6 +1324,12 @@ const char* widgetLabel(const Widget widget) {
       return "Humidity";
     case Widget::TodaysReading:
       return "Today's Reading";
+    case Widget::RecentlyListened:
+      return "Recently Listened";
+    case Widget::NowPlaying:
+      return "Now Playing";
+    case Widget::ListeningStats:
+      return "Listening Stats";
     case Widget::TodaysStat:
       return "Today's Stat";
     case Widget::Favorites:

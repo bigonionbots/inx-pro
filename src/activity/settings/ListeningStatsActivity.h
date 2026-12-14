@@ -19,8 +19,9 @@
  * - This device: time counted on the T5 (every audiobook, local ones too).
  * - Audiobookshelf: the server's stats for the user (every app and device, the T5's uploaded
  *   sessions among them), fetched on the shared AbsWorker when first shown (Wi-Fi on demand).
- * Each shows today, the last 7 days and the total, a bar per day for the last 14 days, and the
- * most listened books; the server view adds its recent sessions.
+ * Each shows today, the last 7 days and the total (this device adds books finished and the day
+ * streak), a bar per day for the last 14 days and per weekday, the most listened books, and the recent
+ * sessions. On a landscape screen the charts and the lists are side by side.
  */
 class ListeningStatsActivity final : public Activity {
  public:
@@ -42,7 +43,9 @@ class ListeningStatsActivity final : public Activity {
       uint32_t seconds = 0;
     };
     std::vector<Row> books;     ///< most listened first
-    std::vector<Row> sessions;  ///< newest first (server only)
+    std::vector<Row> sessions;  ///< newest first
+    bool local = false;         ///< this device's: books finished and the streak are known
+    uint32_t finished = 0;      ///< books listened to the end
   };
 
  private:
@@ -62,7 +65,7 @@ class ListeningStatsActivity final : public Activity {
 
   void showServer();
   void render();
-  void renderFigures(int top, const Figures& figures, bool withSessions);
+  void renderFigures(int top, const Figures& figures);
 };
 
 #endif  // INX_HAS_AUDIO_MODULE

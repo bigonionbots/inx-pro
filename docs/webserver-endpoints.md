@@ -105,6 +105,56 @@ curl http://xteink.local/api/status
 
 ---
 
+### GET `/api/recent-listened` - Recently Listened Audiobooks
+
+The audiobooks listened to recently, with the listening figures, for the home page's Recently
+Listened panel. Builds without the audio module (`INX_HAS_AUDIO_MODULE`) answer
+`{"available": false}`.
+
+**Request:**
+```bash
+curl http://xteink.local/api/recent-listened
+```
+
+**Response (200 OK):**
+```json
+{
+  "available": true,
+  "stats": {
+    "todaySeconds": 1260,
+    "weekSeconds": 15840,
+    "totalSeconds": 412300,
+    "finished": 3,
+    "streak": 5
+  },
+  "books": [
+    {
+      "title": "The Eye of the Bedlam Bride",
+      "author": "Matt Dinniman",
+      "positionMs": 34953000,
+      "durationMs": 81240000,
+      "progress": 0.4302,
+      "source": "card",
+      "path": "/audiobooks/The Eye of the Bedlam Bride",
+      "itemId": "2a0a2cda-9078-4936-929c-ec95646cf471",
+      "coverUrl": "/download?path=/.system/cache/abs-covers/2a0a2cda-9078-4936-929c-ec95646cf471.jpg&inline=1"
+    }
+  ]
+}
+```
+
+| Field                | Type           | Description                                                            |
+| -------------------- | -------------- | ---------------------------------------------------------------------- |
+| `stats.*Seconds`     | number         | Listening today, in the last 7 days, and in all, on this device        |
+| `stats.finished`     | number         | Audiobooks listened to the end                                         |
+| `stats.streak`       | number         | Days in a row with listening, up to today (or yesterday)               |
+| `books[].progress`   | number or null | Position in the whole book, 0 to 1 (null when the duration is unknown) |
+| `books[].source`     | string         | `"card"` (a file or folder on the SD card) or `"audiobookshelf"` (streamed) |
+| `books[].itemId`     | string         | The Audiobookshelf item, for downloaded and streamed books             |
+| `books[].coverUrl`   | string or null | The cover image, served by `/download`                                 |
+
+---
+
 ### GET `/api/settings` - Device Settings
 
 Returns the current web-editable device settings.

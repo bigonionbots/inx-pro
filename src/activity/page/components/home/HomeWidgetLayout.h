@@ -5,20 +5,21 @@
 #include "../widget/Clock.h"
 #include "../widget/Description.h"
 #include "../widget/Favorites.h"
+#include "../widget/Flow.h"
 #include "../widget/Heatmap.h"
 #include "../widget/Humidity.h"
 #include "../widget/ImageWidget.h"
 #include "../widget/Library.h"
+#include "../widget/Listening.h"
 #include "../widget/Recent.h"
 #include "../widget/RecentGrid.h"
-#include "../widget/Flow.h"
-#include "../widget/verticalbookshelf/VerticalBookshelf.h"
 #include "../widget/Shortcut.h"
+#include "../widget/Streaks.h"
 #include "../widget/Temperature.h"
 #include "../widget/TodaysReading.h"
 #include "../widget/TodaysStat.h"
 #include "../widget/WeeklyStatistics.h"
-#include "../widget/Streaks.h"
+#include "../widget/verticalbookshelf/VerticalBookshelf.h"
 #include "state/HomeTheme.h"
 
 class GfxRenderer;
@@ -37,7 +38,11 @@ class HomeWidgetLayout final {
     Heatmap,
     Library,
     Image,
-    Shortcut
+    Shortcut,
+    ListenedBook,      ///< Recently Listened: index into AudioPlayer::recentAudiobooks()
+    NowPlayingOpen,    ///< Now Playing: open the player
+    NowPlayingToggle,  ///< Now Playing: its play/pause button
+    ListeningStats     ///< Listening Stats: open the listening stats
   };
   enum class SwipeTarget { None, Carousel, Favorites, Flow, WidgetPage };
 
@@ -111,6 +116,8 @@ class HomeWidgetLayout final {
   int heatmapAt(const HomeTheme::Theme& theme, int x, int y) const;
   int libraryAt(const HomeTheme::Theme& theme, int x, int y) const;
   int shortcutAt(const HomeTheme::Theme& theme, int x, int y) const;
+  /** The Recently Listened cover or Now Playing part at (x, y), in the grid layouts. */
+  HitResult listeningAt(const HomeTheme::Theme& theme, int x, int y) const;
 
   GfxRenderer& renderer_;
   Carousel carousel_;
@@ -126,6 +133,9 @@ class HomeWidgetLayout final {
   ImageWidget imageWidget_;
   TodaysReading todaysReading_;
   TodaysStat todaysStat_;
+  RecentlyListened recentlyListened_;
+  NowPlaying nowPlaying_;
+  ListeningStatsTile listeningStats_;
   WeeklyStatistics weeklyStatistics_;
   Streaks streaks_;
   Favorites favorites_;

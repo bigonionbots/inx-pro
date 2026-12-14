@@ -250,18 +250,46 @@ void Mp4Source::parseTitle(const Box& moov) {
   Box udta, meta, ilst, data;
   if (!findChild(moov.payload, moov.end, "udta", udta) || !findChild(udta.payload, udta.end, "meta", meta)) return;
   if (!findChild(meta.payload + 4, meta.end, "ilst", ilst)) return;  // meta is a FullBox
-  const char name[4] = {static_cast<char>(0xA9), 'n', 'a', 'm'};
+  // iTunes text atoms: each holds a data box (type u32, locale u32, then the UTF-8 text).
+  const auto atom = [](const char a, const char b, const char c) {
+    return std::string{static_cast<char>(0xA9), a, b, c};
+  };
+  struct Field {
+    std::string type;
+    std::string* out;
+    size_t max;
+  };
+  const Field fields[] = {
+      {atom('n', 'a', 'm'), &tags_.title, 300},
+      {atom('a', 'l', 'b'), &tags_.album, 300},
+      {atom('A', 'R', 'T'), &tags_.artist, 300},
+      {"aART", &tags_.albumArtist, 300},
+      {atom('w', 'r', 't'), &tags_.composer, 300},
+      {atom('n', 'r', 't'), &tags_.narrator, 300},
+      {atom('d', 'a', 'y'), &tags_.year, 32},
+      {atom('g', 'e', 'n'), &tags_.genre, 100},
+      {"ldes", &tags_.description, 2000},
+      {"desc", &tags_.description, 2000},
+      {atom('c', 'm', 't'), &tags_.description, 2000},
+  };
   Box box;
   uint64_t at = ilst.payload;
-  // ©nam (the title) and covr (cover art: a data box whose type is 13 for JPEG, 14 for PNG; the
-  // image follows its 8-byte type and locale).
+  // covr (cover art) is a data box whose type is 13 for JPEG, 14 for PNG; the image follows its
+  // 8-byte type and locale.
   while (readBox(at, ilst.end, box)) {
-    if (std::memcmp(box.type, name, 4) == 0 && title_.empty() && findChild(box.payload, box.end, "data", data)) {
-      const size_t length = static_cast<size_t>(std::min<uint64_t>(data.end - data.payload - 8, 200));
+    for (const Field& field : fields) {
+      if (std::memcmp(box.type, field.type.data(), 4) != 0 || !field.out->empty()) continue;
+      if (!findChild(box.payload, box.end, "data", data) || data.end <= data.payload + 8) break;
+      const size_t length = static_cast<size_t>(std::min<uint64_t>(data.end - data.payload - 8, field.max));
       std::string text(length, '\0');
-      if (file_->seekSet(data.payload + 8) && file_->read(&text[0], length) == static_cast<int>(length)) title_ = text;
-    } else if (std::memcmp(box.type, "covr", 4) == 0 && coverLength_ == 0 &&
-               findChild(box.payload, box.end, "data", data) && data.end > data.payload + 8) {
+      if (file_->seekSet(data.payload + 8) && file_->read(&text[0], length) == static_cast<int>(length)) {
+        while (!text.empty() && text.back() == '\0') text.pop_back();
+        *field.out = text;
+      }
+      break;
+    }
+    if (std::memcmp(box.type, "covr", 4) == 0 && coverLength_ == 0 && findChild(box.payload, box.end, "data", data) &&
+        data.end > data.payload + 8) {
       uint32_t type = 0;
       if (readU32(data.payload, type) && ((type & 0xFFFFFF) == 13 || (type & 0xFFFFFF) == 14)) {
         coverOffset_ = data.payload + 8;
@@ -327,58 +355,73 @@ void Mp4Source::parseChapterTrack(const Box& trak) {
   uint32_t samples = 0;
   if (!readU32(stsz.payload + 4, fixedSize) || !readU32(stsz.payload + 8, samples)) return;
   samples = std::min<uint32_t>(samples, MAX_CHAPTERS);
+  // The tables are read whole (each is small for a chapter track), and the titles in file order:
+  // in a fragmented file every seek back makes the card walk the file's cluster chain from its
+  // start, which cost ~300 ms a chapter when the reads went back and forth (12 s for 37 chapters).
+  const auto readTable = [this](const uint64_t at, const size_t bytes, std::vector<uint8_t>& out) {
+    out.resize(bytes);
+    return bytes == 0 || (file_->seekSet(at) && file_->read(out.data(), bytes) == static_cast<int>(bytes));
+  };
   // Start times from stts.
-  std::vector<uint64_t> starts;
   uint32_t entries = 0;
   if (!readU32(stts.payload + 4, entries)) return;
+  std::vector<uint8_t> table;
+  if (!readTable(stts.payload + 8, 8ull * std::min<uint32_t>(entries, MAX_CHAPTERS), table)) return;
+  std::vector<uint64_t> starts;
   uint64_t time = 0;
-  for (uint32_t e = 0; e < entries && starts.size() < samples; ++e) {
-    uint8_t b[8];
-    if (!file_->seekSet(stts.payload + 8 + 8ull * e) || file_->read(b, 8) != 8) return;
-    for (uint32_t n = 0; n < be32(b) && starts.size() < samples; ++n) {
+  for (size_t e = 0; e + 8 <= table.size() && starts.size() < samples; e += 8) {
+    for (uint32_t n = 0; n < be32(&table[e]) && starts.size() < samples; ++n) {
       starts.push_back(time);
-      time += be32(b + 4);
+      time += be32(&table[e + 4]);
     }
   }
-  // Sample offsets: chunks from stco/co64, samples per chunk from stsc.
+  // Sample offsets: chunks from stco/co64, samples per chunk from stsc, sizes from stsz.
   uint32_t chunkCount = 0, stscCount = 0;
   if (!readU32(stco.payload + 4, chunkCount) || !readU32(stsc.payload + 4, stscCount) || stscCount == 0) return;
-  std::vector<AudioChapter> found;
+  chunkCount = std::min<uint32_t>(chunkCount, MAX_CHAPTERS);
+  stscCount = std::min<uint32_t>(stscCount, MAX_CHAPTERS);
+  std::vector<uint8_t> chunks, runs, sizes;
+  if (!readTable(stco.payload + 8, (co64 ? 8ull : 4ull) * chunkCount, chunks) ||
+      !readTable(stsc.payload + 8, 12ull * stscCount, runs) ||
+      !readTable(stsz.payload + 12, fixedSize ? 0 : 4ull * starts.size(), sizes)) {
+    return;
+  }
+  struct Title {
+    uint64_t offset;
+    uint32_t size;
+    uint32_t index;
+  };
+  std::vector<Title> titles;
   uint32_t sample = 0;
   for (uint32_t chunk = 0; chunk < chunkCount && sample < starts.size(); ++chunk) {
-    uint64_t offset = 0;
-    if (co64) {
-      uint8_t b[8];
-      if (!file_->seekSet(stco.payload + 8 + 8ull * chunk) || file_->read(b, 8) != 8) return;
-      offset = be64(b);
-    } else {
-      uint32_t o = 0;
-      if (!readU32(stco.payload + 8 + 4ull * chunk, o)) return;
-      offset = o;
-    }
-    // Samples in this chunk: the last stsc entry whose first chunk (1-based) is at or before it.
+    uint64_t offset = co64 ? be64(&chunks[8ull * chunk]) : be32(&chunks[4ull * chunk]);
+    // Samples in this chunk: the last stsc run whose first chunk (1-based) is at or before it.
     uint32_t perChunk = 1;
-    for (uint32_t s = 0; s < stscCount; ++s) {
-      uint32_t first = 0, n = 0;
-      if (!readU32(stsc.payload + 8 + 12ull * s, first) || !readU32(stsc.payload + 12 + 12ull * s, n)) return;
-      if (first > chunk + 1) break;
-      perChunk = n;
+    for (uint32_t r = 0; r < stscCount; ++r) {
+      if (be32(&runs[12ull * r]) > chunk + 1) break;
+      perChunk = be32(&runs[12ull * r + 4]);
     }
     for (uint32_t k = 0; k < perChunk && sample < starts.size(); ++k, ++sample) {
-      uint32_t size = fixedSize;
-      if (size == 0 && !readU32(stsz.payload + 12 + 4ull * sample, size)) return;
-      uint8_t lengthBytes[2];
-      std::string title;
-      if (size >= 2 && file_->seekSet(offset) && file_->read(lengthBytes, 2) == 2) {
-        const size_t length = std::min<size_t>({static_cast<size_t>(lengthBytes[0] << 8 | lengthBytes[1]),
-                                                static_cast<size_t>(size - 2), MAX_CHAPTER_TITLE});
-        title.assign(length, '\0');
-        if (length > 0 && file_->read(&title[0], length) != static_cast<int>(length)) title.clear();
-      }
-      found.push_back({static_cast<uint32_t>(starts[sample] * 1000 / timescale), title});
+      const uint32_t size = fixedSize ? fixedSize : be32(&sizes[4ull * sample]);
+      titles.push_back({offset, size, sample});
       offset += size;
     }
   }
+  std::vector<AudioChapter> found(titles.size());
+  std::vector<Title> byOffset = titles;
+  std::sort(byOffset.begin(), byOffset.end(), [](const Title& a, const Title& b) { return a.offset < b.offset; });
+  for (const Title& t : byOffset) {
+    std::string title;
+    uint8_t lengthBytes[2];
+    if (t.size >= 2 && file_->seekSet(t.offset) && file_->read(lengthBytes, 2) == 2) {
+      const size_t length = std::min<size_t>({static_cast<size_t>(lengthBytes[0] << 8 | lengthBytes[1]),
+                                              static_cast<size_t>(t.size - 2), MAX_CHAPTER_TITLE});
+      title.assign(length, '\0');
+      if (length > 0 && file_->read(&title[0], length) != static_cast<int>(length)) title.clear();
+    }
+    found[t.index] = {static_cast<uint32_t>(starts[t.index] * 1000 / timescale), title};
+  }
+  found.resize(std::min(found.size(), static_cast<size_t>(sample)));
   if (!found.empty()) chapters_ = std::move(found);
 }
 
@@ -426,7 +469,7 @@ uint32_t Mp4Source::sampleSize(const uint32_t sample) {
   if (sample < sizeCacheFirst_ || sample >= sizeCacheFirst_ + CACHE_ENTRIES) {
     sizeCacheFirst_ = sample;
     const uint32_t entries = std::min(CACHE_ENTRIES, sampleCount_ - sample);
-    uint8_t raw[CACHE_ENTRIES * 4];
+    uint8_t* raw = tableScratch_;
     file_->seekSet(stszTable_ + static_cast<uint64_t>(sample) * 4);
     const int got = file_->read(raw, entries * 4);
     for (uint32_t i = 0; i < CACHE_ENTRIES; ++i) {
@@ -442,7 +485,7 @@ uint64_t Mp4Source::chunkOffset(const uint32_t chunk) {
     offsetCacheFirst_ = chunk;
     const uint32_t entries = std::min(CACHE_ENTRIES, chunkCount_ - chunk);
     const uint32_t width = chunkOffsets64_ ? 8 : 4;
-    uint8_t raw[CACHE_ENTRIES * 8];
+    uint8_t* raw = tableScratch_;
     file_->seekSet(chunkTable_ + static_cast<uint64_t>(chunk) * width);
     const int got = file_->read(raw, entries * width);
     for (uint32_t i = 0; i < CACHE_ENTRIES; ++i) {

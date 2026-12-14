@@ -682,7 +682,7 @@ void AudioPlayerActivity::renderBooks(int y) {
     y += renderer.text.getLineHeight(font) + GAP;
     renderer.text.render(smallFont, MARGIN, y, "Download them from Audiobookshelf, or copy them to");
     y += renderer.text.getLineHeight(smallFont) + 4;
-    renderer.text.render(smallFont, MARGIN, y, "/Audiobooks: one .m4b/.m4a/.mp3 file or folder per book.");
+    renderer.text.render(smallFont, MARGIN, y, "/audiobooks: one .m4b/.m4a/.mp3 file or folder per book.");
     return;
   }
   const int rows = bookRows(top);

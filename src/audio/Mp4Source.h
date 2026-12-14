@@ -29,7 +29,7 @@ class Mp4Source final : public AudioSource {
   bool atEnd() const override { return sample_ >= sampleCount_ && pendingSize_ == pendingRead_; }
 
   /** ©nam from the iTunes metadata, empty if absent. */
-  const std::string& title() const { return title_; }
+  const std::string& title() const { return tags_.title; }
   const std::vector<AudioChapter>& chapters() const override { return chapters_; }
   /** iTunes covr: JPEG or PNG. */
   bool embeddedCover(uint64_t& offset, uint32_t& length, bool& png) const override {
@@ -75,7 +75,6 @@ class Mp4Source final : public AudioSource {
 
   std::unique_ptr<AudioFile> file_;
   uint64_t fileSize_ = 0;
-  std::string title_;
   std::vector<AudioChapter> chapters_;
   uint64_t coverOffset_ = 0;
   uint32_t coverLength_ = 0;
@@ -104,6 +103,9 @@ class Mp4Source final : public AudioSource {
   uint32_t sizeCache_[CACHE_ENTRIES] = {};
   uint32_t sizeCacheFirst_ = UINT32_MAX;
   uint64_t offsetCache_[CACHE_ENTRIES] = {};
+  /** Raw table bytes while a cache refills: here (on the heap) rather than on the caller's stack,
+   *  which is the main loop's 8 KB when the audiobook index reads a book from a deep screen. */
+  uint8_t tableScratch_[CACHE_ENTRIES * 8] = {};
   uint32_t offsetCacheFirst_ = UINT32_MAX;
 
   // Cursor

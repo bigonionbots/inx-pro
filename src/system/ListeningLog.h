@@ -62,15 +62,44 @@ struct BookTotal {
   std::string title;
   std::string author;
   uint32_t seconds = 0;
-  uint32_t lastDateKey = 0;  ///< YYYYMMDD of the last listening, 0 if unknown
+  uint32_t lastDateKey = 0;      ///< YYYYMMDD of the last listening, 0 if unknown
+  uint32_t finishedDateKey = 0;  ///< YYYYMMDD it was listened to the end, 0 if not
 };
-/** Local stats (main loop): every book listened to on the T5. */
+/**
+ * A stretch of listening to one book (every book, not only Audiobookshelf's): it goes on while the
+ * same book plays again within SESSION_GAP on the same day, as the server counts sessions.
+ */
+struct LocalSession {
+  std::string key;
+  std::string title;
+  std::string author;
+  uint32_t dateKey = 0;      ///< YYYYMMDD, local
+  uint16_t startMinute = 0;  ///< local minutes since midnight
+  uint16_t endMinute = 0;
+  uint32_t seconds = 0;
+  uint32_t fromMs = 0;  ///< position in the book
+  uint32_t toMs = 0;
+};
+/** Local stats (main loop): every book listened to on this device. */
 struct Stats {
   uint64_t totalSeconds = 0;
-  std::vector<DayTotal> days;    ///< oldest first, the last DAYS_KEPT days with listening
-  std::vector<BookTotal> books;  ///< most recently listened first
+  std::vector<DayTotal> days;        ///< oldest first, the last DAYS_KEPT days with listening
+  std::vector<BookTotal> books;      ///< most recently listened first
+  std::vector<LocalSession> recent;  ///< newest first, the last RECENT_KEPT sessions
 };
 Stats stats();
+/** The book was listened to the end (main loop). */
+void finished(const BookInfo& book);
+
+/** The headline figures (main loop): today, the last 7 days, all time, books finished, the streak. */
+struct Summary {
+  uint32_t todaySeconds = 0;
+  uint64_t weekSeconds = 0;
+  uint64_t totalSeconds = 0;
+  uint32_t finished = 0;
+  uint32_t streak = 0;  ///< days in a row with listening, up to today (or yesterday)
+};
+Summary summary();
 /** Today's date as YYYYMMDD from the RTC, 0 if the clock is not set. */
 uint32_t todayKey();
 

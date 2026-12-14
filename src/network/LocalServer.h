@@ -79,6 +79,7 @@ class LocalServer {
   void handleNotFound() const;
   void handleStatus() const;
   void handleRecentBooksData() const;
+  void handleRecentListenedData() const;
   void handleRecentBookDelete() const;
   void handleDashboardStats() const;
   void handleDeviceIdentityGet() const;

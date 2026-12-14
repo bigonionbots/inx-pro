@@ -34,6 +34,10 @@ a{color:inherit}
 .recent-remove:hover{background:#fff;color:#b3261e;border-color:#c8ced1}
 .recent-remove:disabled{opacity:.5;cursor:wait}
 .recent-empty{grid-column:1/-1;padding:62px 20px;text-align:center;color:#777f84;font-size:15px}
+.listening-panel{margin-top:16px}
+.listening-panel .recent-cover{aspect-ratio:1/1}
+.listening-panel .dashboard-stats{grid-template-columns:repeat(5,minmax(0,1fr));margin:0 0 24px}
+.recent-source{display:block;margin-top:6px;color:#858c90;font-size:11px}
 .dashboard-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin-bottom:12px;border:1px solid #d9dde0;background:#d9dde0}
 .dashboard-stat{min-width:0;padding:13px 16px;background:#fff}
 .dashboard-stat-label{display:block;color:#737a7f;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
@@ -65,6 +69,19 @@ a{color:inherit}
       <div class="recent-empty">Loading recent books…</div>
     </div>
   </main>
+  <section class="recents-panel listening-panel" id="listening-panel" hidden>
+    <div class="recents-heading">
+      <div><h2>Recently Listened</h2><p id="listening-summary">Your recent audiobooks</p></div>
+    </div>
+    <div class="dashboard-stats" aria-label="Listening statistics">
+      <div class="dashboard-stat"><span class="dashboard-stat-label">Today</span><strong class="dashboard-stat-value" id="listen-today">—</strong></div>
+      <div class="dashboard-stat"><span class="dashboard-stat-label">Last 7 days</span><strong class="dashboard-stat-value" id="listen-week">—</strong></div>
+      <div class="dashboard-stat"><span class="dashboard-stat-label">Total</span><strong class="dashboard-stat-value" id="listen-total">—</strong></div>
+      <div class="dashboard-stat"><span class="dashboard-stat-label">Finished</span><strong class="dashboard-stat-value" id="listen-finished">—</strong></div>
+      <div class="dashboard-stat"><span class="dashboard-stat-label">Streak</span><strong class="dashboard-stat-value" id="listen-streak">—</strong></div>
+    </div>
+    <div class="recents-list" id="listening-list"></div>
+  </section>
 </div>
 <script>
 function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,function(ch){return{"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]})}
@@ -129,7 +146,43 @@ async function loadRecents(){
   try{const response=await fetch("/api/recent");if(!response.ok)throw new Error("HTTP "+response.status);renderRecents(await response.json())}
   catch(error){console.error("Unable to load recent books",error);document.getElementById("recents-summary").textContent="Unable to load recent books";document.getElementById("recents-list").innerHTML='<div class="recent-empty">Recent books are unavailable right now.</div>'}
 }
+function listenTime(seconds){
+  const minutes=Math.floor((seconds||0)/60);
+  return minutes<60?minutes+"m":Math.floor(minutes/60)+"h "+(minutes%60)+"m";
+}
+function timeLeft(book){
+  if(!book.durationMs||book.positionMs>=book.durationMs)return"";
+  return listenTime((book.durationMs-book.positionMs)/1000)+" left";
+}
+async function loadListening(){
+  try{
+    const response=await fetch("/api/recent-listened");
+    if(!response.ok)return;
+    const data=await response.json();
+    if(!data.available)return;
+    document.getElementById("listening-panel").hidden=false;
+    const stats=data.stats||{};
+    document.getElementById("listen-today").textContent=listenTime(stats.todaySeconds);
+    document.getElementById("listen-week").textContent=listenTime(stats.weekSeconds);
+    document.getElementById("listen-total").textContent=listenTime(stats.totalSeconds);
+    document.getElementById("listen-finished").textContent=stats.finished??0;
+    document.getElementById("listen-streak").textContent=(stats.streak??0)+((stats.streak===1)?" day":" days");
+    const books=data.books||[];
+    document.getElementById("listening-summary").textContent=books.length?books.length+" recently listened audiobook"+(books.length===1?"":"s"):"No audiobooks listened to yet";
+    const list=document.getElementById("listening-list");
+    if(!books.length){list.innerHTML='<div class="recent-empty">Play an audiobook on the device to see it here.</div>';return}
+    list.innerHTML=books.map(function(book){
+      const title=book.title||"Untitled audiobook";
+      const author=book.author||"";
+      const cover=book.coverUrl?'<img class="recent-cover" loading="lazy" src="'+escapeAttr(book.coverUrl)+'" alt="">':'<div class="recent-cover recent-placeholder">'+escapeHtml(title)+'</div>';
+      const source=book.source==="audiobookshelf"?"Streamed from Audiobookshelf":(book.itemId?"Downloaded from Audiobookshelf":"On the card");
+      const left=timeLeft(book);
+      return '<div class="recent-card">'+cover+'<span class="recent-title" title="'+escapeAttr(title)+'">'+escapeHtml(title)+'</span>'+(author?'<span class="recent-author" title="'+escapeAttr(author)+'">'+escapeHtml(author)+'</span>':'<span class="recent-author">&nbsp;</span>')+progressBar(book.progress)+'<span class="recent-source">'+escapeHtml(left?left+" · "+source:source)+'</span></div>';
+    }).join("");
+  }catch(error){console.error("Unable to load recently listened audiobooks",error)}
+}
 loadRecents();
 loadDashboardStats();
+loadListening();
 </script>
 </html>

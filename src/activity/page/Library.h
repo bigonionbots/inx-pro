@@ -55,7 +55,7 @@ class Library final : public UiPage {
   enum class View { List, Grid, Thumb, ListThumb, Thumb3x2 };
   enum class ControlTab { View, Sort, Filter };
   enum class FilterCategory : uint8_t { Categories, Title, Type, Author, Series, Tags, Options };
-  enum class StateFilter { None, Favorites, Reading, Finished, Metadata, Plugin };
+  enum class StateFilter { None, Favorites, Reading, Finished, Metadata, Plugin, Audiobooks };
 
   struct MetadataKeyHash {
     using is_transparent = void;
