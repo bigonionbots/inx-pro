@@ -300,10 +300,15 @@ bool pollBluetoothInput() {
 void startBluetoothAfterFirstFrame(Activity* activityBeforeLoop) {
   static bool startupAttempted = false;
   if (startupAttempted || activityBeforeLoop == nullptr) return;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Page-turner BLE takes ~50 KB of the S31's internal RAM and cannot be stopped again (the
+  // controller asserts on deinit), which leaves Wi-Fi too little to stream an audiobook. It starts
+  // with the first book read, where a remote turns pages, not at boot. Headphones use the audio
+  // chip's own Bluetooth and do not need it.
+  if (!isBookReaderActivity(activityBeforeLoop)) return;
+#else
   if (!isHomeActivity(activityBeforeLoop) && !isBookReaderActivity(activityBeforeLoop)) return;
-
-
-
+#endif
 
   startupAttempted = true;
   startBluetooth();

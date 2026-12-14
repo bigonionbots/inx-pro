@@ -1,5 +1,7 @@
 #include "Bluetooth.h"
 
+#include <esp_heap_caps.h>
+
 #if FREEINK_CAP_BLE_HID_HOST
 
 #include <Arduino.h>
@@ -42,9 +44,13 @@ void ensurePreferenceLoaded() {
 
 void startTaskEntry(void*) {
   if (!stopRequested.load(std::memory_order_acquire)) {
+    const size_t internalBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     const bool started = BleHid.begin("Inx Reader");
-    INX_SERIAL.printf("[BLE] begin result=%d running=%d addr=%s\n", started ? 1 : 0,
-                      BleHid.isRunning() ? 1 : 0, BleHid.connectedAddr());
+    INX_SERIAL.printf("[BLE] begin result=%d running=%d addr=%s internal RAM %u -> %u free (largest %u)\n",
+                      started ? 1 : 0, BleHid.isRunning() ? 1 : 0, BleHid.connectedAddr(),
+                      static_cast<unsigned>(internalBefore),
+                      static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                      static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
   }
   startInFlight.store(false, std::memory_order_release);
   vTaskDelete(nullptr);
@@ -81,6 +87,14 @@ void startBluetooth() {
 }
 
 void stopBluetooth() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The S31's controller asserts when it is deinitialised (btdm_osal_elem_mempool_deinit on
+  // framework 61.04.00-RC1), so the stack stays up: only the remote is let go.
+  if (BleHid.isConnected() || BleHid.isConnecting()) BleHid.disconnect();
+  if (BleHid.isScanning()) BleHid.stopScan();
+  INX_SERIAL.printf("[BLE] stop: remote released, stack kept (Metalio)\n");
+  return;
+#endif
   stopRequested.store(true, std::memory_order_release);
   const uint32_t startedAt = millis();
   while (startInFlight.load(std::memory_order_acquire) && millis() - startedAt < 2000) {

@@ -31,6 +31,8 @@ i2s_chan_handle_t g_tx = nullptr;
 i2s_chan_handle_t g_rx = nullptr;
 std::string g_line;
 
+}  // namespace
+
 /** Reads what has arrived; returns true with a complete line in `line`. */
 bool readLine(std::string& line) {
   while (uart().available() > 0) {
@@ -46,6 +48,8 @@ bool readLine(std::string& line) {
   }
   return false;
 }
+
+namespace {
 
 /** Logs whatever the chip sends for `ms`. */
 void drain(const uint32_t ms) {
@@ -90,28 +94,59 @@ bool command(const char* cmd, const char* expect, const int timeoutMs, std::stri
   return false;
 }
 
+void send(const char* cmd) {
+  if (!begin()) return;
+  INX_SERIAL.printf("[%lu] [BTAUDIO] > %s\n", millis(), cmd);
+  uart().print(cmd);
+  uart().print("\r\n");
+}
+
 bool setSpeakerMode() {
   command("AT+RX=2", nullptr, 0);
   drain(700);
   return command("AT+MODE=1", "SET MODE 1", 1000);
 }
 
-void stopI2s() {
+namespace {
+uint32_t g_rate = 0;
+bool g_enabled = false;
+
+/** Deletes the channel and frees its DMA buffers. */
+void releaseI2s() {
   for (i2s_chan_handle_t* handle : {&g_tx, &g_rx}) {
     if (!*handle) continue;
-    i2s_channel_disable(*handle);
+    if (g_enabled) i2s_channel_disable(*handle);
     i2s_del_channel(*handle);
     *handle = nullptr;
   }
+  g_enabled = false;
+  g_rate = 0;
+}
+}  // namespace
+
+void stopI2s() {
+  // The channel and its DMA buffers stay: once Wi-Fi is up there may be no internal DMA memory to
+  // allocate them again (startI2s() at a new rate still recreates them).
+  if (g_tx && g_enabled) i2s_channel_disable(g_tx);
+  g_enabled = false;
 }
 
 bool startI2s(const uint32_t sampleRate) {
-  stopI2s();
+  if (g_tx && g_rate == sampleRate) {
+    if (g_enabled) return true;
+    const esp_err_t err = i2s_channel_enable(g_tx);
+    g_enabled = err == ESP_OK;
+    if (!g_enabled) INX_SERIAL.printf("[%lu] [BTAUDIO] I2S enable: %s\n", millis(), esp_err_to_name(err));
+    return g_enabled;
+  }
+  releaseI2s();
   i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
-  chan.dma_desc_num = 6;
+  chan.dma_desc_num = 4;  // 60 ms: the feeder's PSRAM ring covers refreshes, and internal RAM is short
   chan.dma_frame_num = 240;
   chan.auto_clear_after_cb = true;
-  esp_err_t err = i2s_new_channel(&chan, &g_tx, &g_rx);
+  // TX only: the chip's microphone (RX) is not used, and its DMA buffers would take ~11 KB of
+  // internal RAM that Wi-Fi and Bluetooth need.
+  esp_err_t err = i2s_new_channel(&chan, &g_tx, nullptr);
   if (err != ESP_OK) {
     INX_SERIAL.printf("[%lu] [BTAUDIO] i2s_new_channel: %s\n", millis(), esp_err_to_name(err));
     return false;
@@ -127,23 +162,19 @@ bool startI2s(const uint32_t sampleRate) {
   std.gpio_cfg.din = kDin;
   const char* stage = "tx init";
   err = i2s_channel_init_std_mode(g_tx, &std);
-  if (err == ESP_OK) {
-    stage = "rx init";
-    err = i2s_channel_init_std_mode(g_rx, &std);
-  }
+
   if (err == ESP_OK) {
     stage = "tx enable";
     err = i2s_channel_enable(g_tx);
   }
-  if (err == ESP_OK) {
-    stage = "rx enable";
-    err = i2s_channel_enable(g_rx);
-  }
+
   if (err != ESP_OK) {
     INX_SERIAL.printf("[%lu] [BTAUDIO] I2S %s: %s\n", millis(), stage, esp_err_to_name(err));
-    stopI2s();
+    releaseI2s();
     return false;
   }
+  g_rate = sampleRate;
+  g_enabled = true;
   INX_SERIAL.printf("[%lu] [BTAUDIO] I2S slave up for %lu Hz\n", millis(), static_cast<unsigned long>(sampleRate));
   return true;
 }

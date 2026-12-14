@@ -18,6 +18,7 @@
 #include "abs/AbsQueue.h"
 #include "activity/page/SubPage.h"
 #include "system/AudioLink.h"
+#include "system/AudioOutput.h"
 #include "system/Fonts.h"
 #include "system/MappedInputManager.h"
 #include "system/ScreenComponents.h"
@@ -64,7 +65,11 @@ const char* outputName(const audiolink::Output output) {
     case audiolink::Output::Bluetooth:
       return "Bluetooth";
     case audiolink::Output::I2s:
+#if INX_AUDIO_OUTPUT_BH1098
+      return "Speaker";
+#else
       return "Wired";
+#endif
     case audiolink::Output::Null:
       return "Test (silent)";
   }
@@ -723,7 +728,11 @@ int AudioPlayerActivity::paragraph(const int fontId, const int x, int y, const i
 
 void AudioPlayerActivity::renderOutput(int y) {
   const AudioPlayer::View v = AudioPlayer::view();
+#if INX_AUDIO_OUTPUT_BH1098
+  const AudioLink::ModuleStatus module = AudioOutput::status();  // the board's audio chip
+#else
   const AudioLink::ModuleStatus module = AudioLink::status();
+#endif
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
@@ -745,11 +754,27 @@ void AudioPlayerActivity::renderOutput(int y) {
 
   const Action actions[3] = {Action::UseBluetooth, Action::UseWired, Action::UseTest};
   const audiolink::Output outputs[3] = {audiolink::Output::Bluetooth, audiolink::Output::I2s, audiolink::Output::Null};
+#if INX_AUDIO_OUTPUT_BH1098
+  const char* labels[3] = {"Bluetooth headphones", "Speaker", ""};
+  constexpr int outputCount = 2;
+#else
   const char* labels[3] = {"Bluetooth headphones", "Wired (DAC on the module)", "Test (no sound)"};
-  for (int i = 0; i < 3; ++i) {
+  constexpr int outputCount = 3;
+#endif
+  for (int i = 0; i < outputCount; ++i) {
     button(MARGIN, y, inner, BUTTON_HEIGHT, labels[i], actions[i], 0, v.output == outputs[i]);
     y += BUTTON_HEIGHT + GAP;
   }
+#if INX_AUDIO_OUTPUT_BH1098
+  // Pairing lives with the page turners, in Settings -> Bluetooth -> Headphones.
+  y += GAP;
+  const std::string headphones = std::string("Headphones: ") + btStateName(v.btState);
+  y = paragraph(smallFont, MARGIN, y, inner, headphones) + GAP;
+  paragraph(smallFont, MARGIN, y, inner,
+            "Pair headphones in Settings > Bluetooth > Headphones. Paired headphones connect when a book plays; if "
+            "they do not come within 10 seconds, the book plays on the speaker.");
+  return;
+#endif
   if (v.output != audiolink::Output::Bluetooth) return;
 
   y += GAP;
@@ -767,6 +792,7 @@ void AudioPlayerActivity::renderOutput(int y) {
   if (scanning) {
     y = paragraph(smallFont, MARGIN, y, inner, "Put the headphones in pairing mode, then tap them below.") + GAP;
   }
+
   const auto devices = AudioLink::btDevices();
   const int bottom = renderer.getScreenHeight() - GAP;
   for (size_t i = 0; i < devices.size() && y + ROW_HEIGHT <= bottom; ++i) {

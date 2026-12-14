@@ -29,6 +29,9 @@
 #include "AudioOutput.h"
 #include "ListeningLog.h"
 #include "UsbAudioSink.h"
+#if INX_AUDIO_OUTPUT_BH1098
+#include "system/metalio/MetalioHeadphones.h"
+#endif
 #include "abs/AbsClient.h"
 #include "abs/AbsCovers.h"
 #include "abs/AbsLocal.h"
@@ -1747,6 +1750,12 @@ void logStreamHealth() {
 
 void service() {
   UsbAudioSink::service();
+#if INX_AUDIO_OUTPUT_BH1098
+  if (MetalioHeadphones::takeLost() && isOpen && !paused && !finished) {
+    AudioModule::logf("Player: headphones disconnected, paused");
+    togglePause();
+  }
+#endif
   if (!isOpen) return;
   if (!paused && !finished) wakeModule();
 

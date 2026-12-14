@@ -18,6 +18,9 @@
  *   Pausing stops the feeder (the ring keeps its audio for the resume); flush() empties the ring
  *   for a seek or a stop. streamBufferedMs() counts the ring, so the position can leave it out.
  * - Volume is applied by the feeder in software, as the vendor firmware does ((percent/100)^2).
+ * - After the bring-up the chip task runs MetalioHeadphones (speaker or Bluetooth headphones); the
+ *   feeder waits while it holds the output (headphones connecting), and the amplifier is on only
+ *   on the speaker.
  */
 
 #include "system/UsbAudioOut.h"
@@ -38,14 +41,15 @@
 #include <cstring>
 
 #include "system/AudioModule.h"
+#include "system/metalio/MetalioHeadphones.h"
 
 namespace UsbAudioOut {
 
 namespace {
 
 constexpr uint32_t CHIP_RATE = 16000;
-/** I2S DMA: 6 descriptors of 240 frames (MetalioBtAudio.cpp), 90 ms at 16 kHz. */
-constexpr uint32_t DMA_MS = 6 * 240 * 1000 / CHIP_RATE;
+/** I2S DMA: 4 descriptors of 240 frames (MetalioBtAudio.cpp), 60 ms at 16 kHz. */
+constexpr uint32_t DMA_MS = 4 * 240 * 1000 / CHIP_RATE;
 /** Decoded audio held in PSRAM: longer than the slowest panel refresh (a 1.4 s GC16 frame). */
 constexpr uint32_t RING_MS = 2500;
 constexpr size_t RING_FRAMES = CHIP_RATE * RING_MS / 1000;
@@ -76,10 +80,12 @@ void chipTask(void*) {
     g_state.store(State::Ready);
     ++connects;
     AudioModule::logf("Audio chip: speaker mode, %lu Hz", static_cast<unsigned long>(CHIP_RATE));
-  } else {
-    g_state.store(State::Failed);
-    AudioModule::logf("Audio chip: no answer to the mode switch");
+    // The I2S DMA buffers come from internal RAM, which Wi-Fi takes when it starts: reserve them now.
+    if (metalio_audio::startI2s(CHIP_RATE)) metalio_audio::stopI2s();
+    MetalioHeadphones::run();  // owns the chip from here: speaker or Bluetooth headphones
   }
+  g_state.store(State::Failed);
+  AudioModule::logf("Audio chip: no answer to the mode switch");
   vTaskDelete(nullptr);
 }
 
@@ -91,7 +97,7 @@ void chipTask(void*) {
 void feederTask(void*) {
   static int32_t wide[CHUNK_FRAMES * 2];
   for (;;) {
-    if (paused.load() || rate.load() == 0) {
+    if (paused.load() || rate.load() == 0 || MetalioHeadphones::holdOutput()) {
       vTaskDelay(pdMS_TO_TICKS(5));
       continue;
     }
@@ -132,7 +138,7 @@ bool install() {
     return false;
   }
   xTaskCreatePinnedToCore(feederTask, "audio_feed", 3072, nullptr, configMAX_PRIORITIES - 1, nullptr, 1);
-  return xTaskCreatePinnedToCore(chipTask, "audio_chip", 4096, nullptr, 2, nullptr, 1) == pdPASS;
+  return xTaskCreatePinnedToCore(chipTask, "audio_chip", 6144, nullptr, 2, nullptr, 1) == pdPASS;
 }
 
 void uninstall() {
@@ -183,9 +189,20 @@ uint32_t bestRate(uint32_t) { return isConnected() ? CHIP_RATE : 0; }
 bool streamStart(const uint32_t requested) {
   if (!isConnected() || requested != CHIP_RATE || !ring) return false;
   if (rate.load() == CHIP_RATE) return true;
-  if (!metalio_audio::startI2s(CHIP_RATE)) return false;
-  metalio_audio::setAmplifier(true);
+  // A failed start (no internal RAM for the DMA) is retried at most every second, not on every
+  // call: the retries flooded the log and slowed the screens.
+  static bool failed = false;
+  static uint32_t failedAtMs = 0;
+  if (failed && millis() - failedAtMs < 1000) return false;
+  if (!metalio_audio::startI2s(CHIP_RATE)) {
+    failed = true;
+    failedAtMs = millis();
+    return false;
+  }
+  failed = false;
+  metalio_audio::setAmplifier(MetalioHeadphones::speakerRoute());
   rate.store(CHIP_RATE);
+  MetalioHeadphones::onPlay();
   return true;
 }
 

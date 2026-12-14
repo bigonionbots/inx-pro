@@ -21,6 +21,9 @@
 
 #include "AudioModule.h"
 #include "UsbAudioOut.h"
+#if INX_AUDIO_OUTPUT_BH1098
+#include "system/metalio/MetalioHeadphones.h"
+#endif
 #include "audio/PcmDecoder.h"
 #include "audio/Resampler.h"
 #include "util/SdIoMutex.h"
@@ -400,6 +403,7 @@ bool send(const Type type, const void* payload, const size_t length, uint32_t) {
       if (state == PlayState::Paused) state = PlayState::Buffering;
 #if INX_AUDIO_OUTPUT_BH1098
       UsbAudioOut::setPaused(false);
+      MetalioHeadphones::onPlay();
 #endif
       return true;
     }
@@ -411,6 +415,21 @@ bool send(const Type type, const void* payload, const size_t length, uint32_t) {
         volumeChangedMs = millis();
       }
       return true;
+#if INX_AUDIO_OUTPUT_BH1098
+    // The Metalio's audio chip plays on its speaker or on Bluetooth headphones.
+    case Type::SetOutput:
+      if (length >= 1) MetalioHeadphones::selectOutput(static_cast<audiolink::Output>(bytes[0]));
+      return true;
+    case Type::BtScan:
+      if (length >= 1) MetalioHeadphones::scan(bytes[0] != 0);
+      return true;
+    case Type::BtConnect:
+      if (length >= 6) MetalioHeadphones::connect(bytes);
+      return true;
+    case Type::BtForget:
+      MetalioHeadphones::forget();
+      return true;
+#endif
     default:
       // Ping, output selection and Bluetooth have nothing to do here.
       return true;
@@ -443,8 +462,14 @@ bool sendAudio(const uint8_t id, const uint8_t* data, const size_t length, const
 
 audiolink::StatusPayload status() {
   audiolink::StatusPayload s{};
+#if INX_AUDIO_OUTPUT_BH1098
+  s.output = static_cast<uint8_t>(MetalioHeadphones::output());
+  s.btState = static_cast<uint8_t>(MetalioHeadphones::state());
+  MetalioHeadphones::remembered(s.btAddress);
+#else
   s.output = static_cast<uint8_t>(USB_HEADPHONES);
   s.btState = static_cast<uint8_t>(audiolink::BtState::Off);
+#endif
   s.volume = volume.load();
   s.freeHeap = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   if (!lock) return s;

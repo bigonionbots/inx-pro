@@ -6,7 +6,10 @@
 
 #include "activity/Activity.h"
 
-/** BLE HID pairing screen for page-turner remotes. */
+/**
+ * Bluetooth: BLE HID page-turner remotes, and on the Metalio (INX_AUDIO_OUTPUT_BH1098) the
+ * headphones its audio chip plays to.
+ */
 class BluetoothActivity final : public Activity {
  public:
   BluetoothActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::function<void()> onBack)
@@ -31,7 +34,10 @@ class BluetoothActivity final : public Activity {
   const char* detailTitle() const;
   uint32_t signature() const;
 
-  enum class View : uint8_t { Menu, Devices, Device, Scan, Mapping };
+  enum class View : uint8_t { Menu, Devices, Device, Scan, Mapping, Headphones };
+  void renderHeadphones(int y);
+  void handleHeadphonesTap(int row);
+  bool headphonesScanning_ = false;
 
   View view_ = View::Menu;
   int learningAction_ = -1;

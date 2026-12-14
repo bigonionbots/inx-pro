@@ -20,6 +20,12 @@
 #include "system/MappedInputManager.h"
 #include "system/BleMapping.h"
 #include "system/Bluetooth.h"
+#if INX_HAS_AUDIO_MODULE && INX_AUDIO_OUTPUT_BH1098
+#include "system/metalio/MetalioHeadphones.h"
+#define INX_BT_HEADPHONES 1
+#else
+#define INX_BT_HEADPHONES 0
+#endif
 
 namespace {
 constexpr int kSideMargin = 20;
@@ -115,7 +121,11 @@ const char* discoveredDisplayName(const freeink::DiscoveredDevice& device) {
 void BluetoothActivity::onEnter() {
   Activity::onEnter();
   ble_mapping::setLearningActive(false);
+#if !FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (bluetoothEnabled()) startBluetooth();
+#endif
+  // The Metalio starts page-turner BLE only for its remote rows (Scan, Devices): once up it cannot be
+  // stopped, and its RAM is what Wi-Fi needs to stream an audiobook (main.cpp).
   view_ = View::Menu;
   learningAction_ = -1;
   detailAddr_[0] = '\0';
@@ -127,6 +137,10 @@ void BluetoothActivity::onEnter() {
 void BluetoothActivity::onExit() {
   ble_mapping::setLearningActive(false);
   if (BleHid.isScanning()) BleHid.stopScan();
+#if INX_BT_HEADPHONES
+  if (headphonesScanning_) MetalioHeadphones::scan(false);
+  headphonesScanning_ = false;
+#endif
   Activity::onExit();
 }
 
@@ -138,9 +152,19 @@ uint32_t BluetoothActivity::signature() const {
   if (view_ == View::Device) view = 2;
   if (view_ == View::Scan) view = 3;
   if (view_ == View::Mapping) view = 4;
-  return state | static_cast<uint32_t>(BleHid.deviceCount()) << 8 |
-         static_cast<uint32_t>(BleHid.pairedCount()) << 16 | view << 24 |
-         static_cast<uint32_t>(learningAction_ + 1) << 28;
+#if INX_BT_HEADPHONES
+  if (view_ == View::Headphones) view = 5;
+  // The headphones' state, route and found count change what the menu and their page show.
+  const uint32_t headphones = static_cast<uint32_t>(MetalioHeadphones::state()) * 31u +
+                              static_cast<uint32_t>(MetalioHeadphones::output()) * 7u +
+                              static_cast<uint32_t>(MetalioHeadphones::devices().size()) * 131u +
+                              static_cast<uint32_t>(MetalioHeadphones::rememberedLabel().size()) * 1009u;
+#else
+  const uint32_t headphones = 0;
+#endif
+  return (state | static_cast<uint32_t>(BleHid.deviceCount()) << 8 | static_cast<uint32_t>(BleHid.pairedCount()) << 16 |
+          view << 24 | static_cast<uint32_t>(learningAction_ + 1) << 28) ^
+         headphones;
 }
 
 bool BluetoothActivity::detailIsConnected() const {
@@ -161,6 +185,7 @@ void BluetoothActivity::render() {
   if (view_ == View::Device) title = detailTitle();
   if (view_ == View::Scan) title = "Scan for remote";
   if (view_ == View::Mapping) title = "Map buttons";
+  if (view_ == View::Headphones) title = "Headphones";
   const int bodyTop = SubPage::header(renderer, title);
   const int font = systemFontId();
   int y = bodyTop;
@@ -177,6 +202,17 @@ void BluetoothActivity::render() {
       std::snprintf(count, sizeof(count), "%u", static_cast<unsigned>(BleHid.pairedCount()));
     }
     drawRow(renderer, y, "Devices", count, true, false, false);
+#if INX_BT_HEADPHONES
+    y += kRowHeight;
+    const std::string label = MetalioHeadphones::rememberedLabel();
+    drawRow(renderer, y, "Headphones",
+            MetalioHeadphones::state() == audiolink::BtState::Connected ? "Connected"
+            : label.empty()                                             ? "None"
+                                                                        : label.c_str(),
+            true);
+#endif
+  } else if (view_ == View::Headphones) {
+    renderHeadphones(y);
   } else if (view_ == View::Devices) {
     const uint8_t paired = BleHid.pairedCount();
     if (paired == 0) {
@@ -231,6 +267,86 @@ void BluetoothActivity::render() {
   renderedSignature_ = signature();
 }
 
+namespace {
+#if INX_BT_HEADPHONES
+const char* headphonesStateName(const audiolink::BtState state) {
+  switch (state) {
+    case audiolink::BtState::Off:
+      return "Speaker in use";
+    case audiolink::BtState::Idle:
+      return "Not connected";
+    case audiolink::BtState::Scanning:
+      return "Scanning";
+    case audiolink::BtState::Connecting:
+      return "Connecting";
+    case audiolink::BtState::Connected:
+      return "Connected";
+  }
+  return "";
+}
+#endif
+}  // namespace
+
+/**
+ * Rows: play on headphones (toggle), the remembered headphones and their state, scan, forget,
+ * then the headphones found. The audio chip owns them (MetalioHeadphones.h), not the BLE stack.
+ */
+void BluetoothActivity::renderHeadphones(int y) {
+#if INX_BT_HEADPHONES
+  const bool onHeadphones = MetalioHeadphones::output() == audiolink::Output::Bluetooth;
+  drawToggleRow(renderer, y, "Play audio on headphones", onHeadphones);
+  y += kRowHeight;
+  const std::string label = MetalioHeadphones::rememberedLabel();
+  drawRow(renderer, y, label.empty() ? "No headphones paired" : label.c_str(),
+          headphonesStateName(MetalioHeadphones::state()), false);
+  y += kRowHeight;
+  drawRow(renderer, y, headphonesScanning_ ? "Stop scan" : "Scan for headphones", "", true);
+  y += kRowHeight;
+  drawRow(renderer, y, "Forget headphones", "", false, label.empty());
+  y += kRowHeight;
+  if (headphonesScanning_) {
+    const auto found = MetalioHeadphones::devices();
+    if (found.empty()) {
+      drawRow(renderer, y,
+              MetalioHeadphones::state() == audiolink::BtState::Scanning ? "Put the headphones in pairing mode..."
+                                                                         : "No headphones found",
+              "", false);
+    }
+    const int bottom = renderer.getScreenHeight() - kRowHeight;
+    for (size_t i = 0; i < found.size() && y <= bottom; ++i) {
+      drawRow(renderer, y, found[i].name.empty() ? "(no name)" : found[i].name.c_str(), "Connect", true);
+      y += kRowHeight;
+    }
+  }
+#else
+  (void)y;
+#endif
+}
+
+void BluetoothActivity::handleHeadphonesTap(const int row) {
+#if INX_BT_HEADPHONES
+  if (row == 0) {
+    const bool onHeadphones = MetalioHeadphones::output() == audiolink::Output::Bluetooth;
+    MetalioHeadphones::selectOutput(onHeadphones ? audiolink::Output::I2s : audiolink::Output::Bluetooth);
+  } else if (row == 2) {
+    headphonesScanning_ = !headphonesScanning_;
+    MetalioHeadphones::scan(headphonesScanning_);
+  } else if (row == 3) {
+    if (!MetalioHeadphones::rememberedLabel().empty()) MetalioHeadphones::forget();
+  } else if (row >= 4 && headphonesScanning_) {
+    const auto found = MetalioHeadphones::devices();
+    const int index = row - 4;
+    if (index < static_cast<int>(found.size())) {
+      headphonesScanning_ = false;
+      MetalioHeadphones::connect(found[index].address);
+    }
+  }
+  render();
+#else
+  (void)row;
+#endif
+}
+
 void BluetoothActivity::startScan() {
   if (!bluetoothEnabled()) return;
   if (!BleHid.isRunning()) {
@@ -243,6 +359,7 @@ void BluetoothActivity::startScan() {
 }
 
 void BluetoothActivity::openDevices() {
+  if (bluetoothEnabled()) startBluetooth();  // the paired list comes from the running stack
   view_ = View::Devices;
   render();
 }
@@ -327,6 +444,13 @@ bool BluetoothActivity::handleTouchInput() {
       learningAction_ = -1;
       ble_mapping::setLearningActive(false);
       render();
+    } else if (view_ == View::Headphones) {
+#if INX_BT_HEADPHONES
+      if (headphonesScanning_) MetalioHeadphones::scan(false);
+#endif
+      headphonesScanning_ = false;
+      view_ = View::Menu;
+      render();
     } else if (view_ == View::Devices || view_ == View::Device || view_ == View::Scan) {
       if (view_ == View::Scan && BleHid.isScanning()) BleHid.stopScan();
       view_ = view_ == View::Device ? View::Devices : View::Menu;
@@ -355,14 +479,26 @@ bool BluetoothActivity::handleTouchInput() {
     if (row == 0) {
       const bool enabled = !bluetoothEnabled();
       setBluetoothEnabled(enabled);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      if (!enabled) stopBluetooth();  // started by Scan / Devices / a book, not by the switch
+#else
       if (enabled) startBluetooth();
       else stopBluetooth();
+#endif
       render();
     } else if (row == 1) {
       startScan();
     } else if (row == 2) {
       openDevices();
+    } else if (row == 3 && INX_BT_HEADPHONES) {
+      view_ = View::Headphones;
+      render();
     }
+    return true;
+  }
+
+  if (view_ == View::Headphones) {
+    handleHeadphonesTap(row);
     return true;
   }
 

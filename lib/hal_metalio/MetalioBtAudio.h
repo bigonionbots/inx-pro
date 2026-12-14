@@ -34,8 +34,19 @@ bool command(const char* command, const char* expect, int timeoutMs, std::string
 /** Mode 1, the onboard speaker: AT+RX=2, 700 ms, AT+MODE=1, then waits for "SET MODE 1". */
 bool setSpeakerMode();
 
-/** Starts I2S0 as the chip's slave for `sampleRate` (stereo, 32-bit slots). Restarts if running. */
+/** Sends `command` (CRLF added) without waiting for anything. */
+void send(const char* command);
+
+/** A complete line from the chip if one has arrived (logged); never waits. */
+bool readLine(std::string& line);
+
+/**
+ * Starts I2S0 as the chip's slave for `sampleRate` (stereo, 32-bit slots). The channel is made once
+ * and kept: later starts at the same rate only enable it, so its internal DMA buffers (~8 KB) are
+ * not needed again once Wi-Fi has taken that memory.
+ */
 bool startI2s(uint32_t sampleRate);
+/** Stops the output; the channel and its buffers stay for the next start. */
 void stopI2s();
 
 /**

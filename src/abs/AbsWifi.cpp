@@ -21,6 +21,7 @@
 
 #include "state/NetworkCredential.h"
 #include "system/AudioModule.h"
+#include "system/Bluetooth.h"
 #include "util/SdIoMutex.h"
 
 namespace AbsWifi {
@@ -205,6 +206,10 @@ bool acquire(std::string& error) {
   if (!doStep(Step::Start)) {
     giveLock();
     error = "Wi-Fi could not start (low memory?)";
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_BLE_HID_HOST
+    // Page-turner Bluetooth holds the RAM and cannot be stopped until a restart (main.cpp).
+    if (bluetoothRunning()) error = "No room for Wi-Fi beside page-turner Bluetooth: restart to stream";
+#endif
     AudioModule::logf("Wi-Fi: could not start (internal RAM %u bytes free, largest block %u)",
                       static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
                       static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
