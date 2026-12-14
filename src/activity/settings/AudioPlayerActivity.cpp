@@ -24,6 +24,7 @@
 #include "images/PlayerChapters.h"
 #include "images/PlayerForward30.h"
 #include "images/PlayerHeadphones.h"
+#include "images/PlayerLock.h"
 #include "images/PlayerMore.h"
 #include "images/PlayerReplay10.h"
 #include "images/PlayerSkipNext.h"
@@ -33,6 +34,7 @@
 #include "system/AudioLink.h"
 #include "system/AudioOutput.h"
 #include "system/Fonts.h"
+#include "system/ListeningLock.h"
 #include "system/MappedInputManager.h"
 #include "system/ScreenComponents.h"
 #include "system/UiLayout.h"
@@ -193,6 +195,9 @@ void AudioPlayerActivity::loadMarks() {
 }
 
 void AudioPlayerActivity::loop() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (ListeningLock::takeUnlocked()) updateRequired = true;  // the still screen goes
+#endif
   // Renaming a bookmark: the keyboard has the screen until it closes.
   if (keyboard) {
     keyboard->loop();
@@ -317,6 +322,12 @@ void AudioPlayerActivity::run(const Action action, const int index) {
       return;
     case Action::ShowMenu:
       showView(View::Menu);
+      return;
+    case Action::Lock:
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      renderLocked();
+      ListeningLock::lock();
+#endif
       return;
     case Action::ShowBookmarks:
       showView(View::Bookmarks);
@@ -642,7 +653,10 @@ void AudioPlayerActivity::renderNowPlaying(int y) {
 
   // The menu (books, Audiobookshelf, stats, output) at the column's top right; the title beside it.
   iconButton(PlayerMore, width - MARGIN - 24, y + 24, Action::ShowMenu, 0, 64);
-  const int titleW = columnW - 56;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  iconButton(PlayerLock, width - MARGIN - 24 - 64, y + 24, Action::Lock, 0, 64);
+#endif
+  const int titleW = columnW - (FREEINK_DEVICE_METALIO_EINK4_PLUS ? 120 : 56);
   std::string first;
   std::string rest = v.title;
   for (size_t at = 0; at <= v.title.size();) {
@@ -808,6 +822,12 @@ void AudioPlayerActivity::renderNowPlayingPortrait(int y) {
     const int my = y + 36;
     renderer.rectangle.fill(mx - 28, my - 28, 56, 56, false, true);
     iconButton(PlayerMore, mx, my, Action::ShowMenu, 0, 72);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    // Listening mode at its top left.
+    const int lx = coverX + 36;
+    renderer.rectangle.fill(lx - 28, my - 28, 56, 56, false, true);
+    iconButton(PlayerLock, lx, my, Action::Lock, 0, 72);
+#endif
   }
   y += side + 14;
 
@@ -966,6 +986,45 @@ void AudioPlayerActivity::renderSleep(int y) {
     button(MARGIN + (i % columns) * (w + GAP), y + (i / columns) * (BUTTON_HEIGHT + GAP), w, BUTTON_HEIGHT,
            label.c_str(), Action::PickSleep, minutes);
   }
+}
+
+void AudioPlayerActivity::renderLocked() {
+  const AudioPlayer::View v = AudioPlayer::view();
+  const int width = renderer.getScreenWidth();
+  const int height = renderer.getScreenHeight();
+  const int inner = width - 2 * MARGIN;
+  constexpr int titleFont = LIBRON_18_FONT_ID;
+  constexpr int textFont = LIBRON_14_FONT_ID;
+  constexpr int smallFont = LIBRON_12_FONT_ID;
+  targets.clear();
+  renderer.clearScreen();
+  const auto centred = [&](const int f, int y, const std::string& text, const EpdFontFamily::Style style) {
+    const std::string shown = renderer.text.truncate(f, text.c_str(), inner, style);
+    renderer.text.render(f, (width - renderer.text.getWidth(f, shown.c_str(), style)) / 2, y, shown.c_str(), true,
+                         style);
+    return y + renderer.text.getLineHeight(f);
+  };
+
+  // What is playing: the cover and the book, as they were when it locked (nothing updates).
+  int y = MARGIN + 24;
+  y = centred(titleFont, y, "Listening", EpdFontFamily::BOLD) + 24;
+  const int side = std::min(inner, height / 2 - 40);
+  drawCover(v.coverPath, (width - side) / 2, y, side);
+  y += side + 24;
+  y = centred(titleFont, y, v.title, EpdFontFamily::BOLD);
+  if (v.chapter >= 0 && !v.chapterTitle.empty()) y = centred(textFont, y + 4, v.chapterTitle, EpdFontFamily::REGULAR);
+
+  // How to get out, at the bottom.
+  constexpr int ICON = 48;
+  const int lineH = renderer.text.getLineHeight(smallFont);
+  int by = height - MARGIN - 4 * lineH - ICON - 24;
+  renderer.bitmap.icon(PlayerLock, (width - ICON) / 2, by, ICON, ICON);
+  by += ICON + 16;
+  by = centred(textFont, by, "Screen and buttons locked", EpdFontFamily::BOLD);
+  by = centred(smallFont, by + 4, "To unlock: hold volume down and the AI button", EpdFontFamily::REGULAR);
+  by = centred(smallFont, by, "together for a second.", EpdFontFamily::REGULAR);
+  centred(smallFont, by + 8, "Headphone buttons still play and pause.", EpdFontFamily::REGULAR);
+  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
 }
 
 int AudioPlayerActivity::bookmarkRows() const {

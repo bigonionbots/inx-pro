@@ -56,6 +56,7 @@
 #include "abs/AbsQueue.h"
 #include "abs/AbsWifi.h"
 #include "activity/page/AudiobookDetailsActivity.h"
+#include "system/ListeningLock.h"
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_BLE_HID_HOST
 void metalioWifiPreinit();
 #endif
@@ -786,11 +787,20 @@ void loop() {
   }
   powerDownComboTracking = false;
 
-  LibraryIndexRefresh::render(renderer);
-  LibraryIndexRefresh::finish(renderer, currentActivity);
+#if INX_HAS_AUDIO_MODULE && FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Listening mode: the screen stays as drawn, and presses in a pocket are not activity.
+  const bool listeningLocked = ListeningLock::active();
+#else
+  constexpr bool listeningLocked = false;
+#endif
+  if (!listeningLocked) {
+    LibraryIndexRefresh::render(renderer);
+    LibraryIndexRefresh::finish(renderer, currentActivity);
+  }
   static unsigned long lastActivityTime = millis();
 
-  const bool inputActivity = bleActivity || gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity();
+  const bool inputActivity =
+      !listeningLocked && (bleActivity || gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity());
 #if INX_HAS_AUDIO_MODULE
 #if FREEINK_CAP_USB_MSC
   // A USB File Transfer session owns the SD card: the audio services, which read and write it, wait.
@@ -819,6 +829,14 @@ void loop() {
     enterDeepSleep();
     return;
   }
+
+#if INX_HAS_AUDIO_MODULE && FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (listeningLocked) {
+    ListeningLock::service(gpio);  // only the unlock chord; nothing else sees input
+    delay(20);
+    return;
+  }
+#endif
 
   const bool readerPowerAction = currentActivity && currentActivity->handlesReaderPowerButton() &&
                                  READER_SETTINGS.btnPowerShortAction != SystemSetting::BTN_ACTION_NONE;

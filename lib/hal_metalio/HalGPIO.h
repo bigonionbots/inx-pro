@@ -76,6 +76,8 @@ class HalGPIO {
    *  reader maps the two apart (INX_HAS_VOLUME_KEYS). */
   enum class VolumeKey : uint8_t { None, Up, Down };
   VolumeKey pressedVolumeKey() const { return pressedVolumeKey_; }
+  /** The AI button (BOOT, GPIO61), read from its pin now. Not one of the mapped buttons. */
+  bool isAiButtonPressed() const;
 
   enum class MotionGesture : uint8_t { None, Previous, Next };
   MotionGesture readMotionGesture(uint8_t orientation, uint8_t mode, uint8_t sensitivity);

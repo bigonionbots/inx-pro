@@ -143,6 +143,8 @@ void HalGPIO::serviceTouchGestures() {
   }
 }
 
+bool HalGPIO::isAiButtonPressed() const { return gpio_get_level(GPIO_NUM_61) == 0; }
+
 void HalGPIO::update() {
   inputMgr.update();
   if (inputMgr.wasPressed(BTN_UP) || inputMgr.wasPressed(BTN_DOWN)) {

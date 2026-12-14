@@ -71,6 +71,7 @@ class AudioPlayerActivity final : public Activity {
     DeleteBookmark,  ///< index = into markList: the first tap asks, the second deletes
     BookmarksPageUp,
     BookmarksPageDown,
+    Lock,      ///< listening mode (ListeningLock): a still screen, every control off
     ShowMenu,  ///< Books, Audiobookshelf, stats, output (from the Now Playing menu icon)
     ShowBooks,
     ShowOutput,
@@ -134,6 +135,8 @@ class AudioPlayerActivity final : public Activity {
   void renderSleep(int top);
   void renderMenu(int top);
   void renderBookmarks(int top);
+  /** Listening mode's still screen, drawn once before locking. */
+  void renderLocked();
   int bookmarkRows() const;
   void loadMarks();
   /** A 48 px icon drawn `size` px, centred on (cx, cy), tappable over `hit` x `hit`. */
