@@ -162,6 +162,25 @@ bool updateProgress(const std::string& itemId, uint32_t currentMs, uint32_t dura
  */
 bool syncLocalSession(const std::string& body, std::string& error);
 
+/**
+ * A bookmark as the server keeps it: the user's, on a library item, keyed by its time in the book
+ * (seconds; a second one at the same time replaces its title). Not on podcast episodes: the server
+ * keys bookmarks by the library item alone.
+ */
+struct Bookmark {
+  double timeSeconds = 0.0;
+  std::string title;
+  uint64_t createdAtMs = 0;  ///< Unix ms, 0 when unknown
+};
+/** The item's bookmarks (from GET /api/me, which every server version has), by time. */
+bool bookmarks(const std::string& itemId, std::vector<Bookmark>& out, std::string& error);
+/** Creates one, or renames the one already at that time (POST /api/me/item/:id/bookmark). */
+bool createBookmark(const std::string& itemId, double timeSeconds, const std::string& title, std::string& error);
+/** Renames the one at that time; gone (404) counts as done (PATCH /api/me/item/:id/bookmark). */
+bool renameBookmark(const std::string& itemId, double timeSeconds, const std::string& title, std::string& error);
+/** Deletes the one at that time; already gone (404) counts as done. */
+bool deleteBookmark(const std::string& itemId, double timeSeconds, std::string& error);
+
 /** The user's listening stats (GET /api/me/listening-stats); times in seconds. */
 struct ListeningStats {
   uint32_t totalSeconds = 0;

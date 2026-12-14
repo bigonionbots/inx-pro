@@ -899,6 +899,80 @@ bool progress(const std::string& itemId, Progress& out, std::string& error) {
   return true;
 }
 
+namespace {
+/** A bookmark's time as the server wrote it: whole seconds without a fraction ("754", "754.5"). */
+std::string bookmarkTime(const double seconds) {
+  char text[32];
+  snprintf(text, sizeof(text), "%.6g", seconds);
+  return text;
+}
+
+bool sendBookmark(const esp_http_client_method_t method, const std::string& itemId, const double timeSeconds,
+                  const std::string& title, std::string& error) {
+  JsonDocument request;
+  request["time"] = timeSeconds;
+  request["title"] = title;
+  std::string body;
+  serializeJson(request, body);
+  Response response;
+  if (api(method, "/api/me/item/" + itemId + "/bookmark", body, response, error)) return true;
+  if (method == HTTP_METHOD_PATCH && response.status == 404) {
+    error.clear();
+    return true;  // deleted elsewhere: nothing left to rename
+  }
+  return false;
+}
+}  // namespace
+
+bool bookmarks(const std::string& itemId, std::vector<Bookmark>& out, std::string& error) {
+  out.clear();
+  static PsramJsonAllocator psram;
+  Response me;
+  if (!api(HTTP_METHOD_GET, "/api/me", "", me, error)) return false;
+  JsonDocument filter(&psram);
+  JsonObject b = filter["bookmarks"][0].to<JsonObject>();
+  b["libraryItemId"] = true;
+  b["time"] = true;
+  b["title"] = true;
+  b["createdAt"] = true;
+  JsonDocument doc(&psram);
+  if (deserializeJson(doc, me.body, DeserializationOption::Filter(filter)) != DeserializationError::Ok) {
+    error = "Unexpected reply from the server";
+    return false;
+  }
+  for (JsonObject entry : doc["bookmarks"].as<JsonArray>()) {
+    if (itemId != (entry["libraryItemId"] | "")) continue;
+    Bookmark mark;
+    mark.timeSeconds = entry["time"] | 0.0;
+    mark.title = entry["title"] | "";
+    mark.createdAtMs = entry["createdAt"] | static_cast<uint64_t>(0);
+    out.push_back(std::move(mark));
+  }
+  std::sort(out.begin(), out.end(), [](const Bookmark& a, const Bookmark& c) { return a.timeSeconds < c.timeSeconds; });
+  return true;
+}
+
+bool createBookmark(const std::string& itemId, const double timeSeconds, const std::string& title, std::string& error) {
+  return sendBookmark(HTTP_METHOD_POST, itemId, timeSeconds, title, error);
+}
+
+bool renameBookmark(const std::string& itemId, const double timeSeconds, const std::string& title, std::string& error) {
+  return sendBookmark(HTTP_METHOD_PATCH, itemId, timeSeconds, title, error);
+}
+
+bool deleteBookmark(const std::string& itemId, const double timeSeconds, std::string& error) {
+  Response response;
+  if (api(HTTP_METHOD_DELETE, "/api/me/item/" + itemId + "/bookmark/" + bookmarkTime(timeSeconds), "", response,
+          error)) {
+    return true;
+  }
+  if (response.status == 404) {
+    error.clear();
+    return true;  // already gone
+  }
+  return false;
+}
+
 bool updateProgress(const std::string& itemId, const uint32_t currentMs, const uint32_t durationMs, const bool finished,
                     std::string& error) {
   JsonDocument request;

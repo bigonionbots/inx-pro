@@ -450,6 +450,48 @@ bool pushPending = false;
 bool fetchPending = false;
 std::deque<SyncResult> syncResults;
 
+/** A book's bookmark changes to send, then its list to read (AudioBookmarks). */
+struct MarksRequest {
+  std::string itemId;
+  std::string key;
+  AudioBookmarks::Changes changes;
+};
+struct MarksResult {
+  bool ok = false;
+  std::string key;
+  AudioBookmarks::Changes sent;  ///< what the server took
+  std::vector<Abs::Bookmark> server;
+  std::string error;
+};
+MarksRequest pendingMarks;
+bool marksPending = false;
+std::deque<MarksResult> marksResults;
+
+void runMarks(const MarksRequest& request) {
+  MarksResult result;
+  result.key = request.key;
+  AbsWifi::Use wifi(result.error);
+  if (wifi.ok()) {
+    const Abs::KeepConnection keep;
+    std::string error;
+    for (const Abs::Bookmark& b : request.changes.creates) {
+      if (Abs::createBookmark(request.itemId, b.timeSeconds, b.title, error)) result.sent.creates.push_back(b);
+    }
+    for (const Abs::Bookmark& b : request.changes.renames) {
+      if (Abs::renameBookmark(request.itemId, b.timeSeconds, b.title, error)) result.sent.renames.push_back(b);
+    }
+    for (const double t : request.changes.deletes) {
+      if (Abs::deleteBookmark(request.itemId, t, error)) result.sent.deletes.push_back(t);
+    }
+    result.ok = Abs::bookmarks(request.itemId, result.server, result.error);
+    if (result.error.empty()) result.error = error;
+  }
+  xSemaphoreTake(syncLock, portMAX_DELAY);
+  marksResults.push_back(std::move(result));
+  while (marksResults.size() > 4) marksResults.pop_front();
+  xSemaphoreGive(syncLock);
+}
+
 void syncTaskMain(void*) {
   // The lastUpdate our own last push left (sync task only), so a push queued behind it is not
   // mistaken for another device's change.
@@ -459,17 +501,27 @@ void syncTaskMain(void*) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     for (;;) {
       SyncRequest request;
+      MarksRequest marks;
+      bool isMarks = false;
       xSemaphoreTake(syncLock, portMAX_DELAY);
-      const bool any = pushPending || fetchPending;
+      const bool any = pushPending || fetchPending || marksPending;
       if (pushPending) {
         request = std::move(pendingPush);
         pushPending = false;
       } else if (fetchPending) {
         request = std::move(pendingFetch);
         fetchPending = false;
+      } else if (marksPending) {
+        marks = std::move(pendingMarks);
+        marksPending = false;
+        isMarks = true;
       }
       xSemaphoreGive(syncLock);
       if (!any) break;
+      if (isMarks) {
+        runMarks(marks);
+        continue;
+      }
 
       SyncResult result;
       result.valid = true;
@@ -538,11 +590,18 @@ void syncTaskMain(void*) {
  */
 void ensureNetworkTasks() {
   constexpr UBaseType_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
-  if (!feedTask) {
-    xTaskCreatePinnedToCoreWithCaps(feedTaskMain, "audio_feed", 12288, nullptr, 2, &feedTask, 1, caps);
+  // Tried again at the next request if it fails; said, as a sync that never runs is otherwise silent.
+  if (!feedTask &&
+      xTaskCreatePinnedToCoreWithCaps(feedTaskMain, "audio_feed", 12288, nullptr, 2, &feedTask, 1, caps) != pdPASS) {
+    feedTask = nullptr;
+    AudioModule::logf("Player: could not start the network task (internal RAM %u free)",
+                      static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
   }
-  if (!syncTask) {
-    xTaskCreatePinnedToCoreWithCaps(syncTaskMain, "abs_sync", 10240, nullptr, 1, &syncTask, 1, caps);
+  if (!syncTask &&
+      xTaskCreatePinnedToCoreWithCaps(syncTaskMain, "abs_sync", 10240, nullptr, 1, &syncTask, 1, caps) != pdPASS) {
+    syncTask = nullptr;
+    AudioModule::logf("Sync: could not start the sync task (internal RAM %u free)",
+                      static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
   }
 }
 
@@ -557,6 +616,16 @@ void postSync(const SyncRequest& request) {
     pendingFetch = request;
     fetchPending = true;
   }
+  xSemaphoreGive(syncLock);
+  xTaskNotifyGive(syncTask);
+}
+
+void postMarks(const MarksRequest& request) {
+  ensureNetworkTasks();
+  if (!syncTask) return;
+  xSemaphoreTake(syncLock, portMAX_DELAY);
+  pendingMarks = request;
+  marksPending = true;
   xSemaphoreGive(syncLock);
   xTaskNotifyGive(syncTask);
 }
@@ -989,11 +1058,14 @@ void requestPush(const bool onlyIfConnected = false) {
 }
 
 /** Reads the server's position (adopted by applySyncResult() if it moved on elsewhere). */
+void requestMarksSync();  // below
+
 void requestFetch() {
   if (!isAbsBook() || !Abs::signedIn()) return;
   SyncRequest fetch;
   fetch.itemId = book.absItemId;
   postSync(fetch);
+  requestMarksSync();  // the bookmarks too, whenever the position is read
 }
 
 void sendControl(const Type type, const void* payload = nullptr, const size_t length = 0) {
@@ -1193,6 +1265,43 @@ void updateFromModule() {
  * moved since our last sync, and we changed if we listened since then (syncDirty). Only the server
  * changed: adopt it. Only we changed: push. Both: the further position wins.
  */
+uint32_t marksVersion = 0;
+
+/** The open book's bookmarks go to its Audiobookshelf item (not an episode's: the server can't). */
+bool marksOnServer() { return isOpen && !readAloud && isAbsBook() && !Abs::isEpisode(book.absItemId); }
+
+/** Sends the open book's bookmark changes and reads its list back. */
+void requestMarksSync() {
+  if (!marksOnServer() || !Abs::signedIn()) return;
+  MarksRequest request;
+  request.itemId = book.absItemId;
+  request.key = progressKey;
+  request.changes = AudioBookmarks::pending(progressKey);
+  postMarks(request);
+}
+
+void applyMarksResult() {
+  MarksResult result;
+  xSemaphoreTake(syncLock, portMAX_DELAY);
+  const bool any = !marksResults.empty();
+  if (any) {
+    result = std::move(marksResults.front());
+    marksResults.pop_front();
+  }
+  xSemaphoreGive(syncLock);
+  if (!any) return;
+  if (!result.ok) {
+    AudioModule::logf("Bookmarks: sync failed: %s", result.error.c_str());
+    return;
+  }
+  AudioBookmarks::applySync(result.key, result.sent, result.server);
+  ++marksVersion;
+  AudioModule::logf("Bookmarks: synced, %u on the server, sent %u new, %u renamed, %u deleted",
+                    static_cast<unsigned>(result.server.size()), static_cast<unsigned>(result.sent.creates.size()),
+                    static_cast<unsigned>(result.sent.renames.size()),
+                    static_cast<unsigned>(result.sent.deletes.size()));
+}
+
 void applySyncResult() {
   const SyncResult result = takeSyncResult();
   if (!result.valid) return;
@@ -1215,6 +1324,8 @@ void applySyncResult() {
   }
   const Abs::Progress& server = result.progress;
   if (result.push) {
+    // Bookmark changes a missed sync left behind go up with the position.
+    if (marksOnServer() && !AudioBookmarks::pending(progressKey).empty()) requestMarksSync();
     syncedUpdateMs = server.lastUpdateMs;
     lastPushedBookMs = result.pushedBookMs;
     const uint32_t now = bookMs();
@@ -1239,8 +1350,7 @@ void applySyncResult() {
     lastPushedBookMs = server.currentMs;
     syncDirty = false;
     if (gap > SYNC_TOLERANCE_MS) {
-      seekBook(server.currentMs);
-      message = "Position synced from Audiobookshelf";
+      seekBook(server.currentMs);  // quietly: the log says so
       AudioModule::logf("Sync: moved to %lu s from the server", static_cast<unsigned long>(server.currentMs / 1000));
     }
     saveProgress();
@@ -1282,7 +1392,8 @@ bool startBook(const Progress* start = nullptr) {
   wakeModule();
   session = AudioOutput::sessionCounter();
   if (AudioOutput::ready()) startStream(saved.ms);
-  requestFetch();
+  requestFetch();  // and the bookmarks
+  ++marksVersion;
   AudioModule::logf("Player: %s%s, track %d/%d at %lu s", book.title.c_str(), remote ? " (streaming)" : "", track + 1,
                     static_cast<int>(tracks.size()), static_cast<unsigned long>(saved.ms / 1000));
   return true;
@@ -1622,6 +1733,53 @@ void setVolume(const uint8_t percent) {
   sendControl(Type::SetVolume, &value, 1);
 }
 
+std::vector<AudioBookmarks::Mark> bookmarks() {
+  if (!isOpen || readAloud) return {};
+  return AudioBookmarks::list(progressKey);
+}
+
+double addBookmark() {
+  if (!isOpen || readAloud) return 0.0;
+  const uint32_t at = bookMs();
+  const int c = chapterAt(at);
+  std::string title = c >= 0 ? bookChapters[c].title : "";
+  if (title.empty()) title = c >= 0 ? "Chapter " + std::to_string(c + 1) : "Bookmark";
+  const double t = AudioBookmarks::add(progressKey, at, title, marksOnServer());
+  ++marksVersion;
+  requestMarksSync();
+  AudioModule::logf("Bookmarks: added at %lu s", static_cast<unsigned long>(at / 1000));
+  return t;
+}
+
+void renameBookmark(const double timeSeconds, const std::string& title) {
+  if (!isOpen || readAloud || title.empty()) return;
+  AudioBookmarks::rename(progressKey, timeSeconds, title, marksOnServer());
+  ++marksVersion;
+  requestMarksSync();
+}
+
+void removeBookmark(const double timeSeconds) {
+  if (!isOpen || readAloud) return;
+  AudioBookmarks::remove(progressKey, timeSeconds, marksOnServer());
+  ++marksVersion;
+  requestMarksSync();
+}
+
+void seekBookmark(const double timeSeconds) {
+  if (!isOpen || readAloud) return;
+  if (finished) {
+    finished = false;
+    paused = false;
+    sendControl(Type::Resume);
+  }
+  const uint32_t duration = bookDurationMs();
+  uint32_t ms = static_cast<uint32_t>(timeSeconds * 1000.0 + 0.5);
+  if (duration > 1000 && ms >= duration) ms = duration - 1000;
+  seekBook(ms);
+  saveProgress();
+  requestPush();
+}
+
 void setSpeed(const float speed) {
   if (!isOpen || readAloud) return;
   const float clamped = std::max(TimeStretch::MIN_SPEED, std::min(TimeStretch::MAX_SPEED, speed));
@@ -1713,6 +1871,8 @@ View view() {
   v.sleepAtChapterEnd = sleepChapterEnd;
   v.sleepRemainingMs = sleepTimed ? sleepLeftMs : 0;
   v.speedAvailable = isOpen && !readAloud && AudioOutput::headphones();
+  v.bookmarksAvailable = isOpen && !readAloud;
+  v.bookmarksVersion = marksVersion;
   const AudioLink::ModuleStatus module = AudioOutput::status();
   if (module.valid) {
     v.moduleState = static_cast<PlayState>(module.status.playState);
@@ -1845,6 +2005,7 @@ void service() {
   countListening();
   refill();
   applySyncResult();
+  applyMarksResult();
   if (!paused && streamActive && millis() - lastSaveMs >= SAVE_INTERVAL_MS) saveProgress();
   if (isAbsBook() && !paused && streamActive &&
       millis() - lastPushMs >= (remote ? REMOTE_PUSH_INTERVAL_MS : LOCAL_PUSH_INTERVAL_MS)) {

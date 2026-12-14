@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "abs/AbsClient.h"
+#include "system/AudioBookmarks.h"
 
 namespace AudioPlayer {
 
@@ -73,6 +74,8 @@ struct View {
   bool sleepActive = false;  ///< a sleep timer runs
   bool sleepAtChapterEnd = false;
   uint32_t sleepRemainingMs = 0;  ///< of listening, for a timed one
+  bool bookmarksAvailable = false;  ///< an audiobook is open (not a read-aloud EPUB's narration)
+  uint32_t bookmarksVersion = 0;    ///< changes when the open book's bookmarks do (a sync, an edit)
   bool speedAvailable = false;    ///< the book is decoded here (speed needs that), not on the T5's module
   uint32_t queuedBytes = 0;  ///< audio read from the card, not yet sent to the module
   std::string message;       ///< last error or notice
@@ -160,6 +163,14 @@ void setVolume(uint8_t percent);
  * at the last speed used). Heard at once: the stream restarts at the place reached.
  */
 void setSpeed(float speed);
+/** The open book's bookmarks (AudioBookmarks), by time. */
+std::vector<AudioBookmarks::Mark> bookmarks();
+/** Bookmarks the position now (whole seconds), titled with its chapter. Returns its time. */
+double addBookmark();
+void renameBookmark(double timeSeconds, const std::string& title);
+void removeBookmark(double timeSeconds);
+/** Plays on from the bookmark. */
+void seekBookmark(double timeSeconds);
 /**
  * The sleep timer: pauses the book after `minutes` of listening (counted only while it plays), or
  * at the end of the chapter it is in (the track, for a book without chapters). 0 minutes cancels.

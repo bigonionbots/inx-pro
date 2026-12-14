@@ -19,6 +19,7 @@
 #include "abs/AbsCovers.h"
 #include "abs/AbsQueue.h"
 #include "activity/page/SubPage.h"
+#include "activity/util/KeyboardEntryActivity.h"
 #include "images/PlayerBookmark.h"
 #include "images/PlayerChapters.h"
 #include "images/PlayerForward30.h"
@@ -59,6 +60,10 @@ constexpr float SPEEDS[] = {0.8f, 1.0f, 1.1f, 1.2f, 1.25f, 1.5f, 1.75f, 2.0f};
 /** The sleep timer's lengths in minutes (0: the end of the chapter). */
 constexpr int SLEEP_MINUTES[] = {5, 10, 15, 30, 45, 60, 90, 0};
 constexpr int SLEEP_STEP_MINUTES = 5;
+/** A bookmark's row: its title and time, Rename and Delete. */
+constexpr int MARK_ROW_HEIGHT = 96;
+constexpr int MARK_BUTTON_WIDTH = 128;
+constexpr int MARK_BUTTON_HEIGHT = 60;
 constexpr int COVER_INSET = 6;
 constexpr size_t RECENT_SHOWN = 3;
 constexpr unsigned long POSITION_REDRAW_MS = 10000;
@@ -149,6 +154,10 @@ void AudioPlayerActivity::onEnter() {
 }
 
 void AudioPlayerActivity::onExit() {
+  if (keyboard) {
+    keyboard->onExit();
+    keyboard.reset();
+  }
   if (scanning) AudioPlayer::btScan(false);
   scanning = false;
 }
@@ -169,10 +178,34 @@ void AudioPlayerActivity::showView(const View next) {
     booksFirst = 0;
   }
   if (view == View::Output) AudioPlayer::wakeModule();
+  if (view == View::Bookmarks) {
+    loadMarks();
+    marksFirst = 0;
+  }
+  armedDelete = -1;
   updateRequired = true;
 }
 
+void AudioPlayerActivity::loadMarks() {
+  markList = AudioPlayer::bookmarks();
+  markListVersion = AudioPlayer::view().bookmarksVersion;
+  marksFirst = std::max(0, std::min(marksFirst, static_cast<int>(markList.size()) - 1));
+}
+
 void AudioPlayerActivity::loop() {
+  // Renaming a bookmark: the keyboard has the screen until it closes.
+  if (keyboard) {
+    keyboard->loop();
+    if (keyboardClosed) {
+      keyboard->onExit();
+      keyboard.reset();
+      keyboardClosed = false;
+      if (!renameTitle.empty()) AudioPlayer::renameBookmark(renameTime, renameTitle);
+      loadMarks();
+      updateRequired = true;
+    }
+    return;
+  }
   const auto close = [this] {
     if (view != View::NowPlaying && AudioPlayer::view().open) {
       showView(View::NowPlaying);
@@ -202,16 +235,18 @@ void AudioPlayerActivity::loop() {
     return;
   }
   if (mappedInput.wasPressed(MappedInputManager::Button::Up)) {
-    run(view == View::Books      ? Action::BooksPageUp
-        : view == View::Chapters ? Action::ChaptersPageUp
-                                 : Action::VolumeUp,
+    run(view == View::Books       ? Action::BooksPageUp
+        : view == View::Chapters  ? Action::ChaptersPageUp
+        : view == View::Bookmarks ? Action::BookmarksPageUp
+                                  : Action::VolumeUp,
         0);
     return;
   }
   if (mappedInput.wasPressed(MappedInputManager::Button::Down)) {
-    run(view == View::Books      ? Action::BooksPageDown
-        : view == View::Chapters ? Action::ChaptersPageDown
-                                 : Action::VolumeDown,
+    run(view == View::Books       ? Action::BooksPageDown
+        : view == View::Chapters  ? Action::ChaptersPageDown
+        : view == View::Bookmarks ? Action::BookmarksPageDown
+                                  : Action::VolumeDown,
         0);
     return;
   }
@@ -223,6 +258,10 @@ void AudioPlayerActivity::loop() {
   const bool positionStale =
       view == View::NowPlaying && v.positionMs / 1000 != renderedSecond && now - lastRenderMs >= POSITION_REDRAW_MS;
   if (ScreenComponents::wifiIconStale() && now - lastRenderMs >= MIN_REDRAW_MS) updateRequired = true;
+  if (view == View::Bookmarks && v.bookmarksVersion != markListVersion) {
+    loadMarks();
+    updateRequired = true;
+  }
   if (updateRequired || stateChanged || positionStale) {
     updateRequired = false;
     render();
@@ -279,6 +318,61 @@ void AudioPlayerActivity::run(const Action action, const int index) {
     case Action::ShowMenu:
       showView(View::Menu);
       return;
+    case Action::ShowBookmarks:
+      showView(View::Bookmarks);
+      return;
+    case Action::AddBookmark: {
+      const double t = AudioPlayer::addBookmark();
+      loadMarks();
+      // Show the page the new one is on.
+      for (int i = 0; i < static_cast<int>(markList.size()); ++i) {
+        if (std::fabs(markList[i].timeSeconds - t) < 0.0005) marksFirst = i / bookmarkRows() * bookmarkRows();
+      }
+      armedDelete = -1;
+      break;
+    }
+    case Action::OpenBookmark:
+      if (index >= 0 && index < static_cast<int>(markList.size())) {
+        AudioPlayer::seekBookmark(markList[index].timeSeconds);
+        showView(View::NowPlaying);
+        return;
+      }
+      break;
+    case Action::RenameBookmark:
+      if (index >= 0 && index < static_cast<int>(markList.size())) {
+        renameTime = markList[index].timeSeconds;
+        renameTitle.clear();
+        armedDelete = -1;
+        keyboard.reset(new KeyboardEntryActivity(
+            renderer, mappedInput, "Bookmark title", markList[index].title, 10, 120, false,
+            [this](const std::string& text) {
+              renameTitle = text;
+              keyboardClosed = true;
+            },
+            [this] { keyboardClosed = true; }));
+        keyboard->onEnter();
+        return;
+      }
+      break;
+    case Action::DeleteBookmark:
+      if (index >= 0 && index < static_cast<int>(markList.size())) {
+        if (armedDelete == index) {
+          AudioPlayer::removeBookmark(markList[index].timeSeconds);
+          armedDelete = -1;
+          loadMarks();
+        } else {
+          armedDelete = index;
+        }
+      }
+      break;
+    case Action::BookmarksPageUp:
+    case Action::BookmarksPageDown: {
+      const int rows = bookmarkRows();
+      marksFirst += action == Action::BookmarksPageDown ? rows : -rows;
+      marksFirst = std::max(0, std::min(marksFirst, std::max(0, static_cast<int>(markList.size()) - 1)));
+      armedDelete = -1;
+      break;
+    }
     case Action::PlayPause:
       if (v.open) {
         AudioPlayer::togglePause();
@@ -451,13 +545,14 @@ void AudioPlayerActivity::render() {
   ScreenComponents::forgetWifiShown();
   targets.clear();
   renderer.clearScreen();
-  const char* title = view == View::Books      ? "Audiobooks"
-                      : view == View::Output   ? "Audio Output"
-                      : view == View::Chapters ? "Chapters"
-                      : view == View::Speed    ? "Playback Speed"
-                      : view == View::Sleep    ? "Sleep Timer"
-                      : view == View::Menu     ? "Audiobooks"
-                                               : "Now Playing";
+  const char* title = view == View::Books       ? "Audiobooks"
+                      : view == View::Output    ? "Audio Output"
+                      : view == View::Chapters  ? "Chapters"
+                      : view == View::Speed     ? "Playback Speed"
+                      : view == View::Sleep     ? "Sleep Timer"
+                      : view == View::Menu      ? "Audiobooks"
+                      : view == View::Bookmarks ? "Bookmarks"
+                                                : "Now Playing";
   const int top = SubPage::header(renderer, title) + 16;
   contentTop = top;
   switch (view) {
@@ -478,6 +573,9 @@ void AudioPlayerActivity::render() {
       break;
     case View::Menu:
       renderMenu(top);
+      break;
+    case View::Bookmarks:
+      renderBookmarks(top);
       break;
     case View::Chapters:
       renderChapters(top);
@@ -619,7 +717,7 @@ void AudioPlayerActivity::renderNowPlaying(int y) {
   iconButton(PlayerSkipNext, slotX(4), transportCy, chaptered ? Action::NextChapter : Action::NextTrack);
 
   // The controls: speed, sleep timer, chapters, output.
-  const int controls = 4;
+  const int controls = 5;
   const int controlSlot = columnW / controls;
   const auto controlX = [&](const int i) { return x + controlSlot * i + controlSlot / 2; };
   const auto textControl = [&](const int i, const std::string& label, const Action action, const bool bold) {
@@ -638,8 +736,9 @@ void AudioPlayerActivity::renderNowPlaying(int y) {
   } else {
     iconButton(PlayerSleep, controlX(1), controlsCy, Action::ShowSleep, 0, 80);
   }
-  if (chaptered) iconButton(PlayerChapters, controlX(2), controlsCy, Action::ShowChapters, 0, 80);
-  iconButton(v.output == audiolink::Output::Bluetooth ? PlayerHeadphones : PlayerSpeaker, controlX(3), controlsCy,
+  if (v.bookmarksAvailable) iconButton(PlayerBookmark, controlX(2), controlsCy, Action::ShowBookmarks, 0, 80);
+  if (chaptered) iconButton(PlayerChapters, controlX(3), controlsCy, Action::ShowChapters, 0, 80);
+  iconButton(v.output == audiolink::Output::Bluetooth ? PlayerHeadphones : PlayerSpeaker, controlX(4), controlsCy,
              Action::ShowOutput, 0, 80);
 
   // Whatever is wrong or under way (waiting for headphones, a network error), under the cover.
@@ -797,7 +896,7 @@ void AudioPlayerActivity::renderNowPlayingPortrait(int y) {
 
   // The controls: speed, sleep timer, chapters, output.
   const int controlsCy = height - MARGIN - controlsH / 2;
-  const int controlSlot = inner / 4;
+  const int controlSlot = inner / 5;
   const auto controlX = [&](const int i) { return MARGIN + controlSlot * i + controlSlot / 2; };
   constexpr int controlFont = LIBRON_16_FONT_ID;
   const auto textControl = [&](const int i, const std::string& label, const Action action) {
@@ -813,8 +912,11 @@ void AudioPlayerActivity::renderNowPlayingPortrait(int y) {
     iconButton(PlayerSleep, controlX(1), controlsCy, Action::ShowSleep, 0, controlSlot, CONTROL_ICON);
   }
   if (chaptered)
-    iconButton(PlayerChapters, controlX(2), controlsCy, Action::ShowChapters, 0, controlSlot, CONTROL_ICON);
-  iconButton(v.output == audiolink::Output::Bluetooth ? PlayerHeadphones : PlayerSpeaker, controlX(3), controlsCy,
+    iconButton(PlayerChapters, controlX(3), controlsCy, Action::ShowChapters, 0, controlSlot, CONTROL_ICON);
+  if (v.bookmarksAvailable) {
+    iconButton(PlayerBookmark, controlX(2), controlsCy, Action::ShowBookmarks, 0, controlSlot, CONTROL_ICON);
+  }
+  iconButton(v.output == audiolink::Output::Bluetooth ? PlayerHeadphones : PlayerSpeaker, controlX(4), controlsCy,
              Action::ShowOutput, 0, controlSlot, CONTROL_ICON);
   (void)font;
 }
@@ -863,6 +965,62 @@ void AudioPlayerActivity::renderSleep(int y) {
     const std::string label = minutes ? std::to_string(minutes) + " min" : std::string("End of chapter");
     button(MARGIN + (i % columns) * (w + GAP), y + (i / columns) * (BUTTON_HEIGHT + GAP), w, BUTTON_HEIGHT,
            label.c_str(), Action::PickSleep, minutes);
+  }
+}
+
+int AudioPlayerActivity::bookmarkRows() const {
+  // Under the Add button, above the pager.
+  const int pagerTop = renderer.getScreenHeight() - BUTTON_HEIGHT - 2 * GAP;
+  return std::max(1, (pagerTop - (contentTop + BUTTON_HEIGHT + 2 * GAP)) / MARK_ROW_HEIGHT);
+}
+
+void AudioPlayerActivity::renderBookmarks(int y) {
+  const AudioPlayer::View v = AudioPlayer::view();
+  const int width = renderer.getScreenWidth();
+  const int inner = width - 2 * MARGIN;
+  const int font = systemFontId();
+  constexpr int smallFont = LIBRON_12_FONT_ID;
+  const std::string add = "Add bookmark at " + formatTime(v.bookPositionMs);
+  button(MARGIN, y, inner, BUTTON_HEIGHT, add.c_str(), Action::AddBookmark, 0, true);
+  y += BUTTON_HEIGHT + 2 * GAP;
+
+  const int count = static_cast<int>(markList.size());
+  if (count == 0) {
+    paragraph(font, MARGIN, y, inner,
+              "No bookmarks in this book yet. Add one to come back to this place; on an Audiobookshelf book it "
+              "shows in the app too.");
+    return;
+  }
+  const int rows = bookmarkRows();
+  const int buttonsW = 2 * MARK_BUTTON_WIDTH + GAP;
+  for (int i = 0; i < rows && marksFirst + i < count; ++i) {
+    const int m = marksFirst + i;
+    const AudioBookmarks::Mark& mark = markList[m];
+    const int rowY = y + i * MARK_ROW_HEIGHT;
+    const int textW = inner - buttonsW - GAP;
+    const int lineH = renderer.text.getLineHeight(font);
+    const int smallH = renderer.text.getLineHeight(smallFont);
+    const int textTop = rowY + (MARK_ROW_HEIGHT - lineH - smallH - 4) / 2;
+    const std::string title = mark.title.empty() ? std::string("Bookmark") : mark.title;
+    renderer.text.render(font, MARGIN, textTop, renderer.text.truncate(font, title.c_str(), textW).c_str(), true,
+                         EpdFontFamily::BOLD);
+    std::string when = formatTime(mark.ms());
+    if (mark.pending != AudioBookmarks::Pending::None) when += "  (not synced yet)";
+    renderer.text.render(smallFont, MARGIN, textTop + lineH + 4, when.c_str());
+    targets.push_back({0, rowY, MARGIN + textW, MARK_ROW_HEIGHT, Action::OpenBookmark, m});
+    const int bY = rowY + (MARK_ROW_HEIGHT - MARK_BUTTON_HEIGHT) / 2;
+    const int bX = MARGIN + inner - buttonsW;
+    button(bX, bY, MARK_BUTTON_WIDTH, MARK_BUTTON_HEIGHT, "Rename", Action::RenameBookmark, m);
+    button(bX + MARK_BUTTON_WIDTH + GAP, bY, MARK_BUTTON_WIDTH, MARK_BUTTON_HEIGHT,
+           armedDelete == m ? "Sure?" : "Delete", Action::DeleteBookmark, m, armedDelete == m);
+    renderer.line.render(0, rowY + MARK_ROW_HEIGHT - 1, width, rowY + MARK_ROW_HEIGHT - 1, true,
+                         LineRender::Style::Dotted);
+  }
+  const int pagerTop = renderer.getScreenHeight() - BUTTON_HEIGHT - 2 * GAP;
+  const int pagerW = (inner - GAP) / 2;
+  if (marksFirst > 0) button(MARGIN, pagerTop, pagerW, BUTTON_HEIGHT, "Previous", Action::BookmarksPageUp);
+  if (marksFirst + rows < count) {
+    button(MARGIN + pagerW + GAP, pagerTop, pagerW, BUTTON_HEIGHT, "Next", Action::BookmarksPageDown);
   }
 }
 
