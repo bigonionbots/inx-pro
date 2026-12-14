@@ -19,7 +19,7 @@ namespace UsbSessionTrace {
 
 namespace {
 
-constexpr uint32_t MAGIC = 0x55534254;  // "USBT"
+constexpr uint32_t MAGIC = 0x55534255;  // "USBU": the layout with the loop gap
 constexpr uint32_t MAX_EVENTS = 48;
 constexpr const char* FILE_PATH = "/usb-trace.txt";
 
@@ -47,6 +47,8 @@ struct Trace {
   uint32_t lastOperationEndMs;
   uint32_t runningAtDropMs;  ///< how long the running one had taken when the host dropped (0: none ran)
   uint32_t idleAtDropMs;     ///< else how long since the last one ended
+  uint32_t longestLoopGapMs;  ///< the main loop's longest stall on the screen
+  uint32_t longestLoopGapAtMs;
   Entry entries[MAX_EVENTS];
 };
 
@@ -78,6 +80,16 @@ const char* name(const uint8_t event) {
       return "screen closed";
     case Event::Unplugged:
       return "cable unplugged";
+    case Event::BusMounted:
+      return "bus: mounted";
+    case Event::BusUnmounted:
+      return "bus: unmounted";
+    case Event::BusSuspended:
+      return "bus: suspended";
+    case Event::BusResumed:
+      return "bus: resumed";
+    case Event::PowerAbsent:
+      return "charger: no cable power";
   }
   return "?";
 }
@@ -94,6 +106,7 @@ void record(const Event event) {
     trace.slowestMs = trace.slowestWasWrite = trace.inOperation = 0;
     trace.operationStartMs = trace.lastOperationEndMs = 0;
     trace.runningAtDropMs = trace.idleAtDropMs = 0;
+    trace.longestLoopGapMs = trace.longestLoopGapAtMs = 0;
     trace.startMs = millis();
   }
   if (trace.magic != MAGIC) return;
@@ -106,6 +119,12 @@ void record(const Event event) {
   if (trace.count < MAX_EVENTS)
     trace.entries[trace.count] = Entry{millis() - trace.startMs, static_cast<uint8_t>(event)};
   ++trace.count;
+}
+
+void loopGap(const uint32_t gapMs) {
+  if (trace.magic != MAGIC || gapMs <= trace.longestLoopGapMs) return;
+  trace.longestLoopGapMs = gapMs;
+  trace.longestLoopGapAtMs = millis() - trace.startMs;
 }
 
 void operationStarted() {
@@ -161,6 +180,11 @@ void reportPrevious() {
   } else if (trace.idleAtDropMs) {
     snprintf(line, sizeof(line), "at the drop: no SD operation running; the last ended %lu ms before\n",
              static_cast<unsigned long>(trace.idleAtDropMs));
+    text += line;
+  }
+  if (trace.longestLoopGapMs) {
+    snprintf(line, sizeof(line), "longest main-loop stall: %lu ms, ending at %lu ms\n",
+             static_cast<unsigned long>(trace.longestLoopGapMs), static_cast<unsigned long>(trace.longestLoopGapAtMs));
     text += line;
   }
   INX_SERIAL.printf("[USBTRACE] %s", text.c_str());

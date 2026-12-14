@@ -48,6 +48,7 @@ class UsbFileTransferActivity final : public Activity {
   bool cablePowerSeen = false;
   uint8_t cableAbsentChecks = 0;
   unsigned long cableCheckedMs = 0;
+  uint32_t lastLoopMs = 0;  ///< for the session trace's main-loop stall
   static constexpr unsigned long kReconnectGraceMs = 5000;
 #endif
 

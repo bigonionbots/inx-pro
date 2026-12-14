@@ -59,10 +59,9 @@ ButtonBounds usbActionButtonBounds(const GfxRenderer& renderer, const char* labe
 #if FREEINK_CAP_USB_MSC
 #include <SDCardManager.h>
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-#include <HalGPIO.h>
+#include <BatteryMonitor.h>
+#include <USB.h>
 #include <esp32-hal-tinyusb.h>  // tud_disconnect(), tud_connect()
-
-extern HalGPIO gpio;
 #endif
 
 #include "system/UsbSessionTrace.h"
@@ -138,6 +137,31 @@ void UsbFileTransferActivity::onEnter() {
   delay(100);
   tud_connect();
 #endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The bus as TinyUSB sees it, into the session trace (once; the handler stays registered).
+  static bool busEventsHooked = false;
+  if (!busEventsHooked) {
+    busEventsHooked = true;
+    USB.onEvent([](void*, esp_event_base_t, const int32_t id, void*) {
+      switch (id) {
+        case ARDUINO_USB_STARTED_EVENT:
+          UsbSessionTrace::record(UsbSessionTrace::Event::BusMounted);
+          break;
+        case ARDUINO_USB_STOPPED_EVENT:
+          UsbSessionTrace::record(UsbSessionTrace::Event::BusUnmounted);
+          break;
+        case ARDUINO_USB_SUSPEND_EVENT:
+          UsbSessionTrace::record(UsbSessionTrace::Event::BusSuspended);
+          break;
+        case ARDUINO_USB_RESUME_EVENT:
+          UsbSessionTrace::record(UsbSessionTrace::Event::BusResumed);
+          break;
+        default:
+          break;
+      }
+    });
+  }
+#endif
   storageDetached = true;
   usbSessionStarted = true;
   storageInUse_ = true;
@@ -201,20 +225,38 @@ void UsbFileTransferActivity::loop() {
 #endif
 
   if (!usb.active()) return;
+  {
+    const uint32_t now = millis();
+    if (lastLoopMs != 0) UsbSessionTrace::loopGap(now - lastLoopMs);
+    lastLoopMs = now;
+  }
 
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   // The S31's USB has no VBUS sensing, so TinyUSB never sees the cable go: the bus only goes
   // quiet (suspended, as an idle host leaves it) and the drive stays "mounted". The charger does
-  // see the cable's power, so once it was there and is gone for a second, the session ends.
+  // see the cable's power. The session ends only when the charger says the power is gone (a failed
+  // read says nothing: it once ended sessions with the computer still attached) and the bus is
+  // quiet too, for 1.5 s.
   if (millis() - cableCheckedMs >= 500) {
     cableCheckedMs = millis();
-    if (gpio.isUsbConnected()) {
+    static const BatteryMonitor charger;
+    bool known = false;
+    const bool power = charger.isExternalPowerPresent(&known);
+    const auto busState = usb.state();
+    const bool busQuiet = usb.hostSuspended() || busState == freeink::UsbMassStorageState::Disconnected ||
+                          busState == freeink::UsbMassStorageState::WaitingForHost;
+    if (known && power) {
       cablePowerSeen = true;
       cableAbsentChecks = 0;
-    } else if (cablePowerSeen && ++cableAbsentChecks >= 2) {
-      UsbSessionTrace::record(UsbSessionTrace::Event::Unplugged);
-      finishAndGoBack();
-      return;
+    } else if (known && !power && busQuiet && cablePowerSeen) {
+      if (cableAbsentChecks == 0) UsbSessionTrace::record(UsbSessionTrace::Event::PowerAbsent);
+      if (++cableAbsentChecks >= 3) {
+        UsbSessionTrace::record(UsbSessionTrace::Event::Unplugged);
+        finishAndGoBack();
+        return;
+      }
+    } else {
+      cableAbsentChecks = 0;
     }
   }
 #endif

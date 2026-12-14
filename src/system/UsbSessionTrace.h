@@ -27,7 +27,15 @@ enum class Event : uint8_t {
   IoError,       ///< an SD read or write failed
   Exit,          ///< the screen closed (the restart follows)
   Unplugged,     ///< the cable's power went (the charger saw it): the session ends
+  BusMounted,    ///< TinyUSB: the host configured the device (tud_mount)
+  BusUnmounted,  ///< TinyUSB: unmounted (a bus reset, or the cable)
+  BusSuspended,  ///< TinyUSB: the host suspended the bus
+  BusResumed,    ///< TinyUSB: the host resumed it
+  PowerAbsent,   ///< the charger reported no cable power (the session may end on it)
 };
+
+/** The longest gap between the transfer screen's loops (a stalled main loop), recorded by the screen. */
+void loopGap(uint32_t gapMs);
 
 void record(Event event);
 
