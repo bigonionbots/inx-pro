@@ -8,6 +8,7 @@ branch and comes as preview builds.
 - [Installing a preview build](#installing-a-preview-build)
 - [Buttons and gestures](#buttons-and-gestures)
 - [Audiobooks](#audiobooks)
+- [Read-along books](#read-along-books)
 - [SD card](#sd-card)
 - [Building from source](#building-from-source)
 - [Recovery](#recovery)
@@ -26,6 +27,7 @@ branch and comes as preview builds.
 | Wi-Fi | Works |
 | Audiobooks on the speaker or Bluetooth headphones | Works |
 | Audiobookshelf: streaming, downloads, progress, stats, bookmarks | Works |
+| Read-along EPUBs (narration with the text following it) | Works |
 | Bluetooth page turners (BLE HID) | Built in, **not tested** on a real remote |
 | 4G modem, camera, microphone | Not supported |
 | Light sleep | Not supported (deep sleep is) |
@@ -83,6 +85,20 @@ Audiobookshelf server, set up under Audiobookshelf in the Audiobooks menu.
 - **Audiobookshelf:** progress syncs both ways, listening sessions count in the server's stats, and
   bookmarks follow its model (a title at a time in the book). A book you have on the card can be
   matched to the same book on the server, so its progress syncs too.
+
+## Read-along books
+
+EPUB 3 books with media overlays (narration synced to the text, as
+[Storyteller](https://smoores.gitlab.io/storyteller/) makes them) can be read and listened to at once.
+Open the book as usual and choose **Read Aloud** from the reader's Quick Actions (listed first for
+these books).
+
+- The narration plays through the speaker or Bluetooth headphones, like an audiobook.
+- The page follows the narration, across chapters.
+- The text being read is underlined: Settings > Device > Read-aloud underline chooses the
+  **sentence**, the **word** (estimated, since the books time sentences, not words), or **off**.
+  Following the estimated word also turns the page in the middle of a sentence that runs over.
+- Large books are fine (tested with a 1 GB book); the audio is read straight from the EPUB.
 
 ## SD card
 
