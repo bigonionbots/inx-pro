@@ -18,6 +18,10 @@ def build_factory(source, target, env):
     # Flash size comes from the active board (Sticky 32MB, X4 Pro 16MB) rather
     # than a constant, so merge_bin lays the image out for the right part.
     flash_size = env.BoardConfig().get("upload.flash_size", "4MB")
+    # The bootloader's place depends on the chip: 0x0 on the ESP32-S3, 0x2000 on the newer parts
+    # (the Metalio's ESP32-S31). Merged at the wrong offset the image does not boot.
+    mcu = env.BoardConfig().get("build.mcu", "esp32s3")
+    bootloader_offset = "0x0" if mcu in ("esp32", "esp32s2", "esp32s3") else "0x2000"
 
     files = (app, bootloader, partitions, boot_app)
     if not all(path.is_file() for path in files):
@@ -31,7 +35,7 @@ def build_factory(source, target, env):
     command = [
         str(tool),
         "--chip",
-        "esp32s3",
+        mcu,
         "merge_bin",
         "--output",
         str(output),
@@ -41,7 +45,7 @@ def build_factory(source, target, env):
         "80m",
         "--flash_size",
         flash_size,
-        "0x0",
+        bootloader_offset,
         str(bootloader),
         "0x8000",
         str(partitions),

@@ -38,11 +38,12 @@ class AudioPlayerActivity final : public Activity {
   bool preventAutoSleep() override { return AudioPlayer::keepAwake(); }
 
  private:
-  enum class View : uint8_t { NowPlaying, Books, Output, Chapters };
+  enum class View : uint8_t { NowPlaying, Books, Output, Chapters, Speed, Sleep, Menu };
 
   enum class Action : uint8_t {
     None,
     PlayPause,
+    Back10,
     Back30,
     Forward30,
     PreviousTrack,
@@ -55,6 +56,14 @@ class AudioPlayerActivity final : public Activity {
     ChaptersPageDown,
     VolumeDown,
     VolumeUp,
+    ShowSpeed,  ///< the speed picker
+    PickSpeed,  ///< index = into SPEEDS
+    ShowSleep,  ///< the sleep timer
+    PickSleep,  ///< index = minutes, 0 = the end of the chapter
+    SleepLess,
+    SleepMore,
+    SleepCancel,
+    ShowMenu,  ///< Books, Audiobookshelf, stats, output (from the Now Playing menu icon)
     ShowBooks,
     ShowOutput,
     ShowAudiobookshelf,
@@ -104,6 +113,15 @@ class AudioPlayerActivity final : public Activity {
   void renderBooks(int top);
   void renderOutput(int top);
   void renderChapters(int top);
+  void renderSpeed(int top);
+  void renderSleep(int top);
+  void renderMenu(int top);
+  /** A 48 px icon drawn `size` px, centred on (cx, cy), tappable over `hit` x `hit`. */
+  void iconButton(const uint8_t* icon, int cx, int cy, Action action, int index = 0, int hit = 88, int size = 48);
+  /** Now Playing on a portrait screen: the cover across the top, the book under it, then the controls. */
+  void renderNowPlayingPortrait(int top);
+  /** The round play / pause button, filled, its glyph in white. */
+  void playButton(int cx, int cy, int radius, bool showPlay);
   void drawCover(const std::string& path, int x, int y, int size);
   int bookRows(int top) const;
   /** Word-wrapped text from (x, y) within maxWidth; returns the y under its last line. */

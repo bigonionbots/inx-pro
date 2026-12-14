@@ -45,6 +45,14 @@ bool sendAudio(uint8_t streamId, const uint8_t* data, size_t length, uint32_t ti
 /** What the module would report in STATUS. */
 audiolink::StatusPayload status();
 
+/**
+ * Playback speed without a pitch change (TimeStretch, after the resampler): 1.0 plays as is. It
+ * applies to audio decoded from then on; the player restarts the stream for a change to be heard at
+ * once. Any task.
+ */
+void setSpeed(float speed);
+float speed();
+
 /** Main loop: saves a changed volume to the SD card. */
 void service();
 

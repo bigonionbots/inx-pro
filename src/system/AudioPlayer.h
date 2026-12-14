@@ -69,6 +69,11 @@ struct View {
   audiolink::BtState btState = audiolink::BtState::Off;
   audiolink::Output output = audiolink::Output::Bluetooth;
   uint8_t volume = 0;
+  float speed = 1.0f;        ///< the open book's playback speed
+  bool sleepActive = false;  ///< a sleep timer runs
+  bool sleepAtChapterEnd = false;
+  uint32_t sleepRemainingMs = 0;  ///< of listening, for a timed one
+  bool speedAvailable = false;    ///< the book is decoded here (speed needs that), not on the T5's module
   uint32_t queuedBytes = 0;  ///< audio read from the card, not yet sent to the module
   std::string message;       ///< last error or notice
   /** The book's cover image on the card (JPEG or PNG), empty if none; may appear later (fetched). */
@@ -150,6 +155,19 @@ void seekChapter(int index);
 /** The open book's chapters, times from its start. */
 std::vector<AudioChapter> chapters();
 void setVolume(uint8_t percent);
+/**
+ * The open book's playback speed (pitch kept), remembered for it (a book never played before starts
+ * at the last speed used). Heard at once: the stream restarts at the place reached.
+ */
+void setSpeed(float speed);
+/**
+ * The sleep timer: pauses the book after `minutes` of listening (counted only while it plays), or
+ * at the end of the chapter it is in (the track, for a book without chapters). 0 minutes cancels.
+ */
+void setSleepTimer(uint32_t minutes);
+void sleepAtChapterEnd();
+/** Adds (or takes off) minutes of a timed one; one that would end now is cancelled. */
+void adjustSleepTimer(int32_t minutes);
 void selectOutput(audiolink::Output output);
 
 /** Turns the module link and power on (retried at most every few seconds). */

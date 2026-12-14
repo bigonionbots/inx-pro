@@ -12,11 +12,23 @@
 #include <SDCardManager.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "abs/AbsCovers.h"
 #include "abs/AbsQueue.h"
 #include "activity/page/SubPage.h"
+#include "images/PlayerBookmark.h"
+#include "images/PlayerChapters.h"
+#include "images/PlayerForward30.h"
+#include "images/PlayerHeadphones.h"
+#include "images/PlayerMore.h"
+#include "images/PlayerReplay10.h"
+#include "images/PlayerSkipNext.h"
+#include "images/PlayerSkipPrevious.h"
+#include "images/PlayerSleep.h"
+#include "images/PlayerSpeaker.h"
 #include "system/AudioLink.h"
 #include "system/AudioOutput.h"
 #include "system/Fonts.h"
@@ -42,10 +54,22 @@ constexpr int VOLUME_STEP = 10;
 constexpr int32_t SKIP_MS = 30000;
 /** The Audiobooks page: rows with a cover, and how many recently streamed books it shows. */
 constexpr int COVER_ROW_HEIGHT = 84;
+/** The playback speeds offered (the speed picker). */
+constexpr float SPEEDS[] = {0.8f, 1.0f, 1.1f, 1.2f, 1.25f, 1.5f, 1.75f, 2.0f};
+/** The sleep timer's lengths in minutes (0: the end of the chapter). */
+constexpr int SLEEP_MINUTES[] = {5, 10, 15, 30, 45, 60, 90, 0};
+constexpr int SLEEP_STEP_MINUTES = 5;
 constexpr int COVER_INSET = 6;
 constexpr size_t RECENT_SHOWN = 3;
 constexpr unsigned long POSITION_REDRAW_MS = 10000;
 constexpr unsigned long MIN_REDRAW_MS = 1000;
+
+/** "1x", "1.25x". */
+std::string speedText(const float speed) {
+  char text[16];
+  snprintf(text, sizeof(text), "%gx", static_cast<double>(speed));
+  return text;
+}
 
 std::string formatTime(const uint32_t ms) {
   const uint32_t total = ms / 1000;
@@ -220,6 +244,41 @@ std::string AudioPlayerActivity::stateKey() const {
 void AudioPlayerActivity::run(const Action action, const int index) {
   const AudioPlayer::View v = AudioPlayer::view();
   switch (action) {
+    case Action::Back10:
+      AudioPlayer::skip(-10000);
+      break;
+    case Action::ShowSpeed:
+      showView(View::Speed);
+      return;
+    case Action::PickSpeed:
+      if (index >= 0 && index < static_cast<int>(sizeof(SPEEDS) / sizeof(SPEEDS[0])))
+        AudioPlayer::setSpeed(SPEEDS[index]);
+      showView(View::NowPlaying);
+      return;
+    case Action::ShowSleep:
+      showView(View::Sleep);
+      return;
+    case Action::PickSleep:
+      if (index > 0) {
+        AudioPlayer::setSleepTimer(static_cast<uint32_t>(index));
+      } else {
+        AudioPlayer::sleepAtChapterEnd();
+      }
+      showView(View::NowPlaying);
+      return;
+    case Action::SleepLess:
+      AudioPlayer::adjustSleepTimer(-SLEEP_STEP_MINUTES);
+      break;
+    case Action::SleepMore:
+      AudioPlayer::adjustSleepTimer(SLEEP_STEP_MINUTES);
+      break;
+    case Action::SleepCancel:
+      AudioPlayer::setSleepTimer(0);
+      showView(View::NowPlaying);
+      return;
+    case Action::ShowMenu:
+      showView(View::Menu);
+      return;
     case Action::PlayPause:
       if (v.open) {
         AudioPlayer::togglePause();
@@ -357,6 +416,37 @@ void AudioPlayerActivity::button(const int x, const int y, const int w, const in
   targets.push_back({x, y, w, h, action, index});
 }
 
+void AudioPlayerActivity::iconButton(const uint8_t* icon, const int cx, const int cy, const Action action,
+                                     const int index, const int hit, const int size) {
+  constexpr int ICON = 48;  // the bitmaps' size (scripts/make_player_icons.py)
+  if (size == ICON) {
+    renderer.bitmap.icon(icon, cx - ICON / 2, cy - ICON / 2, ICON, ICON);
+  } else {
+    renderer.bitmap.iconScaled(icon, cx - size / 2, cy - size / 2, ICON, ICON, size, size);
+  }
+  targets.push_back({cx - hit / 2, cy - hit / 2, hit, hit, action, index});
+}
+
+void AudioPlayerActivity::playButton(const int cx, const int cy, const int radius, const bool showPlay) {
+  renderer.circle.render(cx, cy, radius, true);
+  const int inner = radius;  // the glyph's height
+  const int top = cy - inner / 2;
+  if (showPlay) {
+    const int left = cx - inner / 3;
+    for (int row = 0; row < inner; ++row) {
+      const int fromEdge = row < inner / 2 ? row : inner - 1 - row;
+      const int length = inner * (2 * fromEdge + 1) / inner;
+      renderer.line.render(left, top + row, left + length, top + row, false);
+    }
+  } else {
+    const int bar = std::max(4, inner / 4);
+    const int gap = inner / 4;
+    renderer.rectangle.fill(cx - gap / 2 - bar, top, bar, inner, false);
+    renderer.rectangle.fill(cx + gap / 2, top, bar, inner, false);
+  }
+  targets.push_back({cx - radius, cy - radius, 2 * radius, 2 * radius, Action::PlayPause, 0});
+}
+
 void AudioPlayerActivity::render() {
   ScreenComponents::forgetWifiShown();
   targets.clear();
@@ -364,6 +454,9 @@ void AudioPlayerActivity::render() {
   const char* title = view == View::Books      ? "Audiobooks"
                       : view == View::Output   ? "Audio Output"
                       : view == View::Chapters ? "Chapters"
+                      : view == View::Speed    ? "Playback Speed"
+                      : view == View::Sleep    ? "Sleep Timer"
+                      : view == View::Menu     ? "Audiobooks"
                                                : "Now Playing";
   const int top = SubPage::header(renderer, title) + 16;
   contentTop = top;
@@ -376,6 +469,15 @@ void AudioPlayerActivity::render() {
       break;
     case View::Output:
       renderOutput(top);
+      break;
+    case View::Speed:
+      renderSpeed(top);
+      break;
+    case View::Sleep:
+      renderSleep(top);
+      break;
+    case View::Menu:
+      renderMenu(top);
       break;
     case View::Chapters:
       renderChapters(top);
@@ -406,158 +508,377 @@ void AudioPlayerActivity::renderNowPlaying(int y) {
     return;
   }
 
-  // The cover at the top left, the title and chapter beside it; the rest full width under both.
-  const int blockTop = y;
-  const bool hasCover = !v.coverPath.empty();
-  const int coverSize = renderer.getScreenHeight() >= 800 ? 200 : 120;
-  int textX = MARGIN;
-  int textW = inner;
-  if (hasCover) {
-    bool drawn = false;
-    bool onCard = false;
-    {
-      SdIoMutex::Lock lock;
-      onCard = SdMan.exists(v.coverPath.c_str());
-    }
-    if (onCard) {
-      ImageRender::Options options;
-      options.cropToFill = true;
-      drawn = ImageRender::create(renderer, v.coverPath).render(MARGIN, y, coverSize, coverSize, options);
-    }
-    if (!drawn) renderer.rectangle.dotted(MARGIN, y, coverSize, coverSize, true);  // still being fetched
-    textX = MARGIN + coverSize + GAP;
-    textW = inner - coverSize - GAP;
+  if (renderer.getScreenHeight() > width) {
+    renderNowPlayingPortrait(y);
+    return;
   }
-  // Up to two lines of title: whole words on the first, the rest truncated on the second.
+  // As the Audiobookshelf app, on its side: the cover large on the left; on the right the book and
+  // its chapter, the chapter's and the book's progress, the transport, and a row of controls.
+  const int height = renderer.getScreenHeight();
+  const int available = height - y - MARGIN;
+  const int side = std::max(120, std::min(available, width * 2 / 5));
+  {
+    bool drawn = false;
+    if (!v.coverPath.empty()) {
+      bool onCard = false;
+      {
+        SdIoMutex::Lock lock;
+        onCard = SdMan.exists(v.coverPath.c_str());
+      }
+      if (onCard) {
+        ImageRender::Options options;
+        options.cropToFill = true;
+        drawn = ImageRender::create(renderer, v.coverPath).render(MARGIN, y, side, side, options);
+      }
+    }
+    if (drawn) {
+      renderer.rectangle.render(MARGIN, y, side, side, true);
+    } else {
+      renderer.rectangle.dotted(MARGIN, y, side, side, true);  // none, or still being fetched
+    }
+  }
+  const int x = MARGIN + side + 32;
+  const int columnW = width - x - MARGIN;
+  const int lineHeight = renderer.text.getLineHeight(font);
+  const int smallLine = renderer.text.getLineHeight(smallFont);
+
+  // The menu (books, Audiobookshelf, stats, output) at the column's top right; the title beside it.
+  iconButton(PlayerMore, width - MARGIN - 24, y + 24, Action::ShowMenu, 0, 64);
+  const int titleW = columnW - 56;
   std::string first;
   std::string rest = v.title;
   for (size_t at = 0; at <= v.title.size();) {
     const size_t space = v.title.find(' ', at);
     const size_t end = space == std::string::npos ? v.title.size() : space;
     const std::string candidate = v.title.substr(0, end);
-    if (renderer.text.getWidth(titleFont, candidate.c_str()) > textW) break;
+    if (renderer.text.getWidth(titleFont, candidate.c_str(), EpdFontFamily::BOLD) > titleW) break;
     first = candidate;
     rest = end < v.title.size() ? v.title.substr(end + 1) : "";
     if (space == std::string::npos) break;
     at = space + 1;
   }
   if (first.empty()) {
-    first = renderer.text.truncate(titleFont, v.title.c_str(), textW);
+    first = renderer.text.truncate(titleFont, v.title.c_str(), titleW, EpdFontFamily::BOLD);
     rest.clear();
   }
-  renderer.text.render(titleFont, textX, y, first.c_str(), true, EpdFontFamily::BOLD);
-  y += renderer.text.getLineHeight(titleFont);
+  int ty = y;
+  renderer.text.render(titleFont, x, ty, first.c_str(), true, EpdFontFamily::BOLD);
+  ty += renderer.text.getLineHeight(titleFont);
   if (!rest.empty()) {
-    renderer.text.render(titleFont, textX, y, renderer.text.truncate(titleFont, rest.c_str(), textW).c_str(), true,
+    renderer.text.render(titleFont, x, ty,
+                         renderer.text.truncate(titleFont, rest.c_str(), titleW, EpdFontFamily::BOLD).c_str(), true,
                          EpdFontFamily::BOLD);
-    y += renderer.text.getLineHeight(titleFont);
+    ty += renderer.text.getLineHeight(titleFont);
   }
-  y += GAP;
-
-  // With chapters, the time and bar are the chapter's and the buttons step through chapters;
-  // without, the track's (a folder's files).
+  ty += 6;
   const bool chaptered = v.chapter >= 0;
+  std::string chapterLine;
   if (chaptered) {
-    char line[200];
-    snprintf(line, sizeof(line), "Chapter %d of %d%s%s", v.chapter + 1, v.chapterCount,
-             v.chapterTitle.empty() ? "" : ": ", v.chapterTitle.c_str());
-    renderer.text.render(font, textX, y, renderer.text.truncate(font, line, textW).c_str(), true, EpdFontFamily::BOLD);
-    y += renderer.text.getLineHeight(font) + GAP;
+    chapterLine = v.chapterTitle.empty() ? "Chapter " + std::to_string(v.chapter + 1) : v.chapterTitle;
   } else if (v.trackCount > 1) {
-    char line[160];
-    snprintf(line, sizeof(line), "Track %d of %d: %s", v.track + 1, v.trackCount, v.trackName.c_str());
-    renderer.text.render(smallFont, textX, y, renderer.text.truncate(smallFont, line, textW).c_str());
-    y += renderer.text.getLineHeight(smallFont) + GAP;
+    chapterLine = "Track " + std::to_string(v.track + 1) + " of " + std::to_string(v.trackCount);
   }
-  if (hasCover) y = std::max(y, blockTop + coverSize + GAP);
-
-  const uint32_t shownPosition = chaptered ? v.chapterPositionMs : v.positionMs;
-  const uint32_t shownDuration = chaptered ? v.chapterDurationMs : v.durationMs;
-  const std::string times =
-      formatTime(shownPosition) + (shownDuration ? " / " + formatTime(shownDuration) : std::string());
-  renderer.text.render(font, MARGIN, y, times.c_str());
-  y += renderer.text.getLineHeight(font) + GAP;
-  renderer.rectangle.render(MARGIN, y, inner, 14, true);
-  if (shownDuration) {
-    const int filled =
-        static_cast<int>(static_cast<uint64_t>(inner - 4) * std::min(shownPosition, shownDuration) / shownDuration);
-    if (filled > 0) renderer.rectangle.fill(MARGIN + 2, y + 2, filled, 10, true);
+  if (!chapterLine.empty()) {
+    renderer.text.render(font, x, ty, renderer.text.truncate(font, chapterLine.c_str(), columnW).c_str());
+    ty += lineHeight;
   }
-  y += 14 + GAP;
-  if (chaptered && v.bookDurationMs) {
-    const std::string book = "Book: " + formatTime(v.bookPositionMs) + " / " + formatTime(v.bookDurationMs) + "  (" +
-                             std::to_string(static_cast<int>(100ull * v.bookPositionMs / v.bookDurationMs)) + "%)";
-    renderer.text.render(smallFont, MARGIN, y, book.c_str());
-    y += renderer.text.getLineHeight(smallFont);
+
+  // From the bottom up: the controls row, the transport, then the two progress bars above them.
+  const int controlsCy = height - MARGIN - 36;
+  const int playRadius = 46;
+  const int transportCy = controlsCy - 36 - 24 - playRadius;
+  int by = transportCy - playRadius - 24 - 2 * (smallLine + 16);
+  by = std::max(by, ty + 8);
+  const auto bar = [&](const uint32_t at, const uint32_t total, const int thickness) {
+    renderer.rectangle.fill(x, by, columnW, thickness, static_cast<int>(GfxRenderer::FillTone::Gray), true);
+    if (total) {
+      const int filled = static_cast<int>(static_cast<uint64_t>(columnW) * std::min(at, total) / total);
+      if (filled > 0) renderer.rectangle.fill(x, by, filled, thickness, true);
+    }
+    by += thickness + 4;
+    // Elapsed on the left, what is left on the right (in real time, at the playback speed).
+    const std::string elapsed = formatTime(at);
+    const uint32_t leftMs = total > at ? static_cast<uint32_t>((total - at) / std::max(0.1f, v.speed)) : 0;
+    const std::string left = "-" + formatTime(leftMs);
+    renderer.text.render(smallFont, x, by, elapsed.c_str());
+    renderer.text.render(smallFont, x + columnW - renderer.text.getWidth(smallFont, left.c_str()), by, left.c_str());
+    by += smallLine + 12;
+  };
+  const uint32_t partAt = chaptered ? v.chapterPositionMs : v.positionMs;
+  const uint32_t partLength = chaptered ? v.chapterDurationMs : v.durationMs;
+  bar(partAt, partLength, 8);
+  if ((chaptered || v.trackCount > 1) && v.bookDurationMs) bar(v.bookPositionMs, v.bookDurationMs, 4);
+
+  // The transport: previous chapter, back 10 s, play/pause, forward 30 s, next chapter.
+  const int slot = columnW / 5;
+  const auto slotX = [&](const int i) { return x + slot * i + slot / 2; };
+  iconButton(PlayerSkipPrevious, slotX(0), transportCy, chaptered ? Action::PreviousChapter : Action::PreviousTrack);
+  iconButton(PlayerReplay10, slotX(1), transportCy, Action::Back10);
+  playButton(slotX(2), transportCy, playRadius, v.finished || v.paused);
+  iconButton(PlayerForward30, slotX(3), transportCy, Action::Forward30);
+  iconButton(PlayerSkipNext, slotX(4), transportCy, chaptered ? Action::NextChapter : Action::NextTrack);
+
+  // The controls: speed, sleep timer, chapters, output.
+  const int controls = 4;
+  const int controlSlot = columnW / controls;
+  const auto controlX = [&](const int i) { return x + controlSlot * i + controlSlot / 2; };
+  const auto textControl = [&](const int i, const std::string& label, const Action action, const bool bold) {
+    const int w = renderer.text.getWidth(font, label.c_str(), bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    renderer.text.render(font, controlX(i) - w / 2, controlsCy - lineHeight / 2, label.c_str(), true,
+                         bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+    targets.push_back({controlX(i) - controlSlot / 2, controlsCy - 40, controlSlot, 80, action, 0});
+  };
+  if (v.speedAvailable) {
+    textControl(0, speedText(v.speed), Action::ShowSpeed, v.speed != 1.0f);
   }
-  y += GAP;
-
-  // Transport
-  const int buttonW = (inner - 4 * GAP) / 5;
-  const char* playLabel = v.finished ? "Again" : (v.paused ? "Play" : "Pause");
-  const Action actions[5] = {chaptered ? Action::PreviousChapter : Action::PreviousTrack, Action::Back30,
-                             Action::PlayPause, Action::Forward30, chaptered ? Action::NextChapter : Action::NextTrack};
-  const char* labels[5] = {"|<", "-30s", playLabel, "+30s", ">|"};
-  for (int i = 0; i < 5; ++i) {
-    button(MARGIN + i * (buttonW + GAP), y, buttonW, BUTTON_HEIGHT, labels[i], actions[i], 0, i == 2);
-  }
-  y += BUTTON_HEIGHT + GAP;
-
-  // Volume
-  const int small = BUTTON_HEIGHT + 20;
-  button(MARGIN, y, small, BUTTON_HEIGHT, "-", Action::VolumeDown);
-  button(width - MARGIN - small, y, small, BUTTON_HEIGHT, "+", Action::VolumeUp);
-  char volume[24];
-  snprintf(volume, sizeof(volume), "Volume %u%%", v.volume);
-  const int volumeW = renderer.text.getWidth(font, volume);
-  renderer.text.render(font, (width - volumeW) / 2, y + (BUTTON_HEIGHT - renderer.text.getLineHeight(font)) / 2,
-                       volume);
-  y += BUTTON_HEIGHT + GAP;
-
-  char output[96];
-  if (v.output == audiolink::Output::Bluetooth) {
-    snprintf(output, sizeof(output), "Output: Bluetooth, %s", btStateName(v.btState));
+  if (v.sleepActive) {
+    // Running: what is left instead of the moon, as the app shows it.
+    textControl(1, v.sleepAtChapterEnd ? std::string("End ch.") : formatTime(v.sleepRemainingMs), Action::ShowSleep,
+                true);
   } else {
-    snprintf(output, sizeof(output), "Output: %s", outputName(v.output));
+    iconButton(PlayerSleep, controlX(1), controlsCy, Action::ShowSleep, 0, 80);
   }
-  button(MARGIN, y, inner, BUTTON_HEIGHT, output, Action::ShowOutput);
-  y += BUTTON_HEIGHT + GAP;
-  // Chapters (when the book has them), Books, and the audio module's page (Device Management).
-  {
-    const int columns = chaptered ? 3 : 2;
-    const int w = (inner - (columns - 1) * GAP) / columns;
-    int x = MARGIN;
-    if (chaptered) {
-      button(x, y, w, BUTTON_HEIGHT, "Chapters", Action::ShowChapters);
-      x += w + GAP;
-    }
-    button(x, y, w, BUTTON_HEIGHT, "Books", Action::ShowBooks);
-    x += w + GAP;
-    button(x, y, MARGIN + inner - x, BUTTON_HEIGHT, "Module", Action::ShowAudioModule);
-  }
-  y += BUTTON_HEIGHT + 2 * GAP;
+  if (chaptered) iconButton(PlayerChapters, controlX(2), controlsCy, Action::ShowChapters, 0, 80);
+  iconButton(v.output == audiolink::Output::Bluetooth ? PlayerHeadphones : PlayerSpeaker, controlX(3), controlsCy,
+             Action::ShowOutput, 0, 80);
 
-  renderer.text.render(font, MARGIN, y, moduleStateName(v));
-  y += renderer.text.getLineHeight(font) + GAP;
-  if (!v.message.empty()) {
-    // Wrapped at spaces, up to three lines: a network error says which networks failed and why.
-    constexpr int MAX_MESSAGE_LINES = 3;
-    const int lineHeight = renderer.text.getLineHeight(smallFont);
-    std::string rest = v.message;
-    for (int line = 0; line < MAX_MESSAGE_LINES && !rest.empty(); ++line) {
-      size_t take = rest.size();
-      if (line + 1 < MAX_MESSAGE_LINES) {
-        while (take > 0 && renderer.text.getWidth(smallFont, rest.substr(0, take).c_str()) > inner) {
-          const size_t space = rest.rfind(' ', take - 1);
-          take = space == std::string::npos || space == 0 ? 0 : space;
-        }
-        if (take == 0) take = rest.size();  // one word wider than the line: truncated below
+  // Whatever is wrong or under way (waiting for headphones, a network error), under the cover.
+  std::string status = v.message;
+  const char* state = moduleStateName(v);
+  if (status.empty() && state && *state && std::strcmp(state, "Playing") != 0 && std::strcmp(state, "Paused") != 0) {
+    status = state;
+  }
+  if (!status.empty() && y + side + 8 + smallLine <= height) {
+    renderer.text.render(smallFont, MARGIN, y + side + 4,
+                         renderer.text.truncate(smallFont, status.c_str(), side).c_str());
+  }
+}
+
+void AudioPlayerActivity::renderNowPlayingPortrait(int y) {
+  const AudioPlayer::View v = AudioPlayer::view();
+  const int width = renderer.getScreenWidth();
+  const int height = renderer.getScreenHeight();
+  const int inner = width - 2 * MARGIN;
+  const int font = systemFontId();
+  constexpr int titleFont = LIBRON_18_FONT_ID;
+  constexpr int chapterFont = LIBRON_14_FONT_ID;
+  constexpr int smallFont = LIBRON_12_FONT_ID;
+  const int titleLine = renderer.text.getLineHeight(titleFont);
+  const int chapterLine = renderer.text.getLineHeight(chapterFont);
+  const int smallLine = renderer.text.getLineHeight(smallFont);
+  const bool chaptered = v.chapter >= 0;
+  const bool twoBars = (chaptered || v.trackCount > 1) && v.bookDurationMs;
+
+  // What goes under the cover, from the bottom up, so the cover gets the rest.
+  constexpr int TRANSPORT_ICON = 76;
+  constexpr int PLAY_RADIUS = 66;
+  constexpr int CONTROL_ICON = 60;
+  const int controlsH = 96;
+  const int transportH = 2 * PLAY_RADIUS + 24;
+  const int barH = 8 + 4 + smallLine + 14;
+  const int barsH = barH * (twoBars ? 2 : 1);
+  const int textH = 2 * titleLine + chapterLine + 24;
+  const int below = textH + barsH + transportH + controlsH + 16;
+  const int side = std::max(160, std::min(inner, height - y - MARGIN - below));
+
+  // The cover, centred.
+  const int coverX = (width - side) / 2;
+  {
+    bool drawn = false;
+    if (!v.coverPath.empty()) {
+      bool onCard = false;
+      {
+        SdIoMutex::Lock lock;
+        onCard = SdMan.exists(v.coverPath.c_str());
       }
-      renderer.text.render(smallFont, MARGIN, y + line * lineHeight,
-                           renderer.text.truncate(smallFont, rest.substr(0, take).c_str(), inner).c_str());
-      rest = take < rest.size() ? rest.substr(take + 1) : "";
+      if (onCard) {
+        ImageRender::Options options;
+        options.cropToFill = true;
+        drawn = ImageRender::create(renderer, v.coverPath).render(coverX, y, side, side, options);
+      }
+    }
+    if (drawn) {
+      renderer.rectangle.render(coverX, y, side, side, true);
+    } else {
+      renderer.rectangle.dotted(coverX, y, side, side, true);
     }
   }
+  // The menu at the cover's top right, over a white square so it shows on any cover.
+  {
+    const int mx = coverX + side - 36;
+    const int my = y + 36;
+    renderer.rectangle.fill(mx - 28, my - 28, 56, 56, false, true);
+    iconButton(PlayerMore, mx, my, Action::ShowMenu, 0, 72);
+  }
+  y += side + 14;
+
+  // The title (up to two lines) and the chapter, centred.
+  const auto centred = [&](const int f, const std::string& text, const EpdFontFamily::Style style) {
+    const std::string shown = renderer.text.truncate(f, text.c_str(), inner, style);
+    renderer.text.render(f, (width - renderer.text.getWidth(f, shown.c_str(), style)) / 2, y, shown.c_str(), true,
+                         style);
+  };
+  std::string first;
+  std::string rest = v.title;
+  for (size_t at = 0; at <= v.title.size();) {
+    const size_t space = v.title.find(' ', at);
+    const size_t end = space == std::string::npos ? v.title.size() : space;
+    const std::string candidate = v.title.substr(0, end);
+    if (renderer.text.getWidth(titleFont, candidate.c_str(), EpdFontFamily::BOLD) > inner) break;
+    first = candidate;
+    rest = end < v.title.size() ? v.title.substr(end + 1) : "";
+    if (space == std::string::npos) break;
+    at = space + 1;
+  }
+  if (first.empty()) {
+    first = v.title;
+    rest.clear();
+  }
+  centred(titleFont, first, EpdFontFamily::BOLD);
+  y += titleLine;
+  if (!rest.empty()) {
+    centred(titleFont, rest, EpdFontFamily::BOLD);
+    y += titleLine;
+  }
+  std::string chapterText;
+  if (chaptered) {
+    chapterText = v.chapterTitle.empty() ? "Chapter " + std::to_string(v.chapter + 1) : v.chapterTitle;
+  } else if (v.trackCount > 1) {
+    chapterText = "Track " + std::to_string(v.track + 1) + " of " + std::to_string(v.trackCount);
+  }
+  y += 4;
+  if (!chapterText.empty()) {
+    centred(chapterFont, chapterText, EpdFontFamily::REGULAR);
+    y += chapterLine;
+  }
+  // Whatever is wrong or under way (waiting for headphones, a network error).
+  std::string status = v.message;
+  const char* state = moduleStateName(v);
+  if (status.empty() && state && *state && std::strcmp(state, "Playing") != 0 && std::strcmp(state, "Paused") != 0) {
+    status = state;
+  }
+  y += 12;
+
+  // The chapter's and the book's progress, full width: elapsed, and what is left at the speed.
+  const int barsTop = height - MARGIN - controlsH - transportH - barsH;
+  y = std::max(y, barsTop);
+  if (!status.empty()) {
+    renderer.text.render(LIBRON_10_FONT_ID, MARGIN, y - renderer.text.getLineHeight(LIBRON_10_FONT_ID) - 4,
+                         renderer.text.truncate(LIBRON_10_FONT_ID, status.c_str(), inner).c_str());
+  }
+  const auto bar = [&](const uint32_t at, const uint32_t total, const int thickness) {
+    renderer.rectangle.fill(MARGIN, y, inner, thickness, static_cast<int>(GfxRenderer::FillTone::Gray), true);
+    if (total) {
+      const int filled = static_cast<int>(static_cast<uint64_t>(inner) * std::min(at, total) / total);
+      if (filled > 0) renderer.rectangle.fill(MARGIN, y, filled, thickness, true);
+    }
+    y += thickness + 4;
+    const std::string elapsed = formatTime(at);
+    const uint32_t leftMs = total > at ? static_cast<uint32_t>((total - at) / std::max(0.1f, v.speed)) : 0;
+    const std::string left = "-" + formatTime(leftMs);
+    renderer.text.render(smallFont, MARGIN, y, elapsed.c_str());
+    renderer.text.render(smallFont, MARGIN + inner - renderer.text.getWidth(smallFont, left.c_str()), y, left.c_str());
+    y += smallLine + 14;
+  };
+  bar(chaptered ? v.chapterPositionMs : v.positionMs, chaptered ? v.chapterDurationMs : v.durationMs, 8);
+  if (twoBars) bar(v.bookPositionMs, v.bookDurationMs, 4);
+
+  // The transport, large: previous chapter, back 10 s, play/pause, forward 30 s, next chapter.
+  const int transportCy = y + 12 + PLAY_RADIUS;
+  const int slot = inner / 5;
+  const auto slotX = [&](const int i) { return MARGIN + slot * i + slot / 2; };
+  iconButton(PlayerSkipPrevious, slotX(0), transportCy, chaptered ? Action::PreviousChapter : Action::PreviousTrack, 0,
+             slot, TRANSPORT_ICON);
+  iconButton(PlayerReplay10, slotX(1), transportCy, Action::Back10, 0, slot, TRANSPORT_ICON);
+  playButton(slotX(2), transportCy, PLAY_RADIUS, v.finished || v.paused);
+  iconButton(PlayerForward30, slotX(3), transportCy, Action::Forward30, 0, slot, TRANSPORT_ICON);
+  iconButton(PlayerSkipNext, slotX(4), transportCy, chaptered ? Action::NextChapter : Action::NextTrack, 0, slot,
+             TRANSPORT_ICON);
+
+  // The controls: speed, sleep timer, chapters, output.
+  const int controlsCy = height - MARGIN - controlsH / 2;
+  const int controlSlot = inner / 4;
+  const auto controlX = [&](const int i) { return MARGIN + controlSlot * i + controlSlot / 2; };
+  constexpr int controlFont = LIBRON_16_FONT_ID;
+  const auto textControl = [&](const int i, const std::string& label, const Action action) {
+    const int w = renderer.text.getWidth(controlFont, label.c_str(), EpdFontFamily::BOLD);
+    renderer.text.render(controlFont, controlX(i) - w / 2, controlsCy - renderer.text.getLineHeight(controlFont) / 2,
+                         label.c_str(), true, EpdFontFamily::BOLD);
+    targets.push_back({controlX(i) - controlSlot / 2, controlsCy - controlsH / 2, controlSlot, controlsH, action, 0});
+  };
+  if (v.speedAvailable) textControl(0, speedText(v.speed), Action::ShowSpeed);
+  if (v.sleepActive) {
+    textControl(1, v.sleepAtChapterEnd ? std::string("End ch.") : formatTime(v.sleepRemainingMs), Action::ShowSleep);
+  } else {
+    iconButton(PlayerSleep, controlX(1), controlsCy, Action::ShowSleep, 0, controlSlot, CONTROL_ICON);
+  }
+  if (chaptered)
+    iconButton(PlayerChapters, controlX(2), controlsCy, Action::ShowChapters, 0, controlSlot, CONTROL_ICON);
+  iconButton(v.output == audiolink::Output::Bluetooth ? PlayerHeadphones : PlayerSpeaker, controlX(3), controlsCy,
+             Action::ShowOutput, 0, controlSlot, CONTROL_ICON);
+  (void)font;
+}
+
+void AudioPlayerActivity::renderSpeed(int y) {
+  const AudioPlayer::View v = AudioPlayer::view();
+  const int width = renderer.getScreenWidth();
+  const int inner = width - 2 * MARGIN;
+  constexpr int count = static_cast<int>(sizeof(SPEEDS) / sizeof(SPEEDS[0]));
+  constexpr int columns = 4;
+  const int w = (inner - (columns - 1) * GAP) / columns;
+  for (int i = 0; i < count; ++i) {
+    const int bx = MARGIN + (i % columns) * (w + GAP);
+    const int bY = y + (i / columns) * (BUTTON_HEIGHT + GAP);
+    button(bx, bY, w, BUTTON_HEIGHT, speedText(SPEEDS[i]).c_str(), Action::PickSpeed, i,
+           std::fabs(SPEEDS[i] - v.speed) < 0.001f);
+  }
+  y += ((count + columns - 1) / columns) * (BUTTON_HEIGHT + GAP) + GAP;
+  renderer.text.render(LIBRON_10_FONT_ID, MARGIN, y, "The voice keeps its pitch. Each book remembers its own speed.");
+}
+
+void AudioPlayerActivity::renderSleep(int y) {
+  const AudioPlayer::View v = AudioPlayer::view();
+  const int width = renderer.getScreenWidth();
+  const int inner = width - 2 * MARGIN;
+  const int font = systemFontId();
+  if (v.sleepActive) {
+    // Running: what is left, and -/+, and cancel.
+    const std::string left =
+        v.sleepAtChapterEnd ? "Pausing at the end of this chapter" : "Pausing in " + formatTime(v.sleepRemainingMs);
+    renderer.text.render(font, MARGIN, y, left.c_str(), true, EpdFontFamily::BOLD);
+    y += renderer.text.getLineHeight(font) + GAP;
+    const int third = (inner - 2 * GAP) / 3;
+    if (!v.sleepAtChapterEnd) {
+      button(MARGIN, y, third, BUTTON_HEIGHT, "- 5 min", Action::SleepLess);
+      button(MARGIN + third + GAP, y, third, BUTTON_HEIGHT, "+ 5 min", Action::SleepMore);
+    }
+    button(MARGIN + 2 * (third + GAP), y, third, BUTTON_HEIGHT, "Cancel timer", Action::SleepCancel);
+    y += BUTTON_HEIGHT + 2 * GAP;
+  }
+  constexpr int count = static_cast<int>(sizeof(SLEEP_MINUTES) / sizeof(SLEEP_MINUTES[0]));
+  constexpr int columns = 4;
+  const int w = (inner - (columns - 1) * GAP) / columns;
+  for (int i = 0; i < count; ++i) {
+    const int minutes = SLEEP_MINUTES[i];
+    const std::string label = minutes ? std::to_string(minutes) + " min" : std::string("End of chapter");
+    button(MARGIN + (i % columns) * (w + GAP), y + (i / columns) * (BUTTON_HEIGHT + GAP), w, BUTTON_HEIGHT,
+           label.c_str(), Action::PickSleep, minutes);
+  }
+}
+
+void AudioPlayerActivity::renderMenu(int y) {
+  const int inner = renderer.getScreenWidth() - 2 * MARGIN;
+  const auto row = [&](const char* label, const Action action) {
+    button(MARGIN, y, inner, BUTTON_HEIGHT, label, action);
+    y += BUTTON_HEIGHT + GAP;
+  };
+  row("Books on the card", Action::ShowBooks);
+  row("Audiobookshelf", Action::ShowAudiobookshelf);
+  row("Listening stats", Action::ShowStats);
+  row("Audio output", Action::ShowOutput);
+#if !INX_AUDIO_OUTPUT_BH1098
+  row("Audio module", Action::ShowAudioModule);
+#endif
 }
 
 /** Rows of a list view (Chapters): the same count paging and rendering use. */

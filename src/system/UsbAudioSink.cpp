@@ -26,6 +26,7 @@
 #endif
 #include "audio/PcmDecoder.h"
 #include "audio/Resampler.h"
+#include "audio/TimeStretch.h"
 #include "util/SdIoMutex.h"
 
 namespace UsbAudioSink {
@@ -80,6 +81,8 @@ uint16_t decodeErrors = 0;
 size_t windowBytes = 0;  // for STATUS rxBuffered
 
 std::atomic<uint8_t> volume{DEFAULT_VOLUME};
+std::atomic<float> playbackSpeed{1.0f};
+std::atomic<uint32_t> stretchHeldMs{0};  // book time the time-stretch holds (status())
 std::atomic<bool> volumeToApply{true};
 std::atomic<bool> volumeUnsaved{false};
 uint32_t volumeChangedMs = 0;
@@ -154,6 +157,8 @@ void decodeTaskMain(void*) {
   }
   PcmDecoder decoder;
   Resampler resampler;
+  TimeStretch stretch;
+  int16_t* stretched = nullptr;  // its output, made once the output rate is known
   size_t windowLen = 0;
   uint32_t windowGeneration = UINT32_MAX;
   bool decoderReady = false;
@@ -195,6 +200,7 @@ void decodeTaskMain(void*) {
         AudioModule::logf("Headphones: cannot decode %s", codecName(streamCodec));
       }
       resampler.reset();
+      stretch.reset();  // a seek or a new stream: what it held must not play
     }
     if (now != PlayState::Idle) {
       idle = false;
@@ -267,7 +273,27 @@ void decodeTaskMain(void*) {
         resampler.configure(frame.sampleRate, outRate, psramAlloc, psramFree);
       }
       const uint32_t resampleUs = micros();
-      const size_t n = resampler.process(pcm, frame.frames, out);
+      size_t n = resampler.process(pcm, frame.frames, out);
+      // The playback speed: the resampled audio stretched (or squeezed) in time, pitch kept.
+      const int16_t* toWrite = out;
+      const float speedNow = playbackSpeed.load();
+      if (stretch.rate() != outRate) {
+        if (stretched) psramFree(stretched);
+        stretched = nullptr;
+        if (stretch.configure(outRate, OUT_FRAMES, psramAlloc, psramFree)) {
+          // Room for the slowest speed (the most output per input), and what it holds.
+          constexpr size_t STRETCHED_FRAMES = static_cast<size_t>((OUT_FRAMES + 8192) / TimeStretch::MIN_SPEED);
+          stretched = static_cast<int16_t*>(psramAlloc(STRETCHED_FRAMES * 2 * sizeof(int16_t)));
+        }
+      }
+      if (stretched) {
+        stretch.setSpeed(speedNow);
+        if (speedNow != 1.0f || stretch.heldMs() > 0) {
+          n = stretch.process(out, n, stretched);
+          toWrite = stretched;
+        }
+        stretchHeldMs = stretch.heldMs();
+      }
       decodeUs += micros() - resampleUs;
       const uint64_t frameUs = static_cast<uint64_t>(frame.frames) * 1000000ull / frame.sampleRate;
       {
@@ -279,7 +305,7 @@ void decodeTaskMain(void*) {
       }
       size_t written = 0;
       while (written < n) {
-        written += UsbAudioOut::streamWrite(out + 2 * written, n - written, WRITE_TIMEOUT_MS);
+        written += UsbAudioOut::streamWrite(toWrite + 2 * written, n - written, WRITE_TIMEOUT_MS);
         LockGuard guard;
         if (generation != gen || paused || !UsbAudioOut::isConnected()) break;
       }
@@ -482,7 +508,10 @@ audiolink::StatusPayload status() {
 #if INX_AUDIO_OUTPUT_BH1098
   // The output holds seconds of decoded audio: the position is what has been heard.
   if (state == PlayState::Playing || state == PlayState::Paused || state == PlayState::Draining) {
-    s.playedMs -= std::min(s.playedMs, UsbAudioOut::streamBufferedMs());
+    // Buffered audio plays at the speed: it is that many times as much of the book.
+    const uint32_t buffered =
+        static_cast<uint32_t>(UsbAudioOut::streamBufferedMs() * playbackSpeed.load()) + stretchHeldMs.load();
+    s.playedMs -= std::min(s.playedMs, buffered);
   }
 #endif
   s.rxBuffered = static_cast<uint32_t>(ringUsed + windowBytes);
@@ -491,6 +520,12 @@ audiolink::StatusPayload status() {
   s.decodeErrors = decodeErrors;
   return s;
 }
+
+void setSpeed(const float speed) {
+  playbackSpeed = std::max(TimeStretch::MIN_SPEED, std::min(TimeStretch::MAX_SPEED, speed));
+}
+
+float speed() { return playbackSpeed.load(); }
 
 void service() {
   if (!volumeUnsaved || millis() - volumeChangedMs < VOLUME_SAVE_DELAY_MS) return;

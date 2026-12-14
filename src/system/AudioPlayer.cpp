@@ -39,6 +39,7 @@
 #include "audio/AudioSource.h"
 #include "audio/AudiobookIndex.h"
 #include "audio/HttpAudioFile.h"
+#include "audio/TimeStretch.h"
 #include "util/SdIoMutex.h"
 
 namespace AudioPlayer {
@@ -644,6 +645,53 @@ using AudiobookIndex::naturalLess;
 std::vector<std::string> listAudioFiles(const std::string& folder) { return AudiobookIndex::audioFiles(folder); }
 
 constexpr const char* LOCAL_COVERS = "/.system/cache/audio-covers";
+constexpr const char* SPEED_FILE = "/.system/audio_speed.json";
+
+float bookSpeed = 1.0f;     // the open book's
+bool speedPending = false;  // changed while paused: the stream restarts on resume
+
+// The sleep timer.
+bool sleepTimed = false;  // counts down sleepLeftMs of playing
+uint32_t sleepLeftMs = 0;
+uint32_t sleepTickMs = 0;      // last countdown step (0: not playing)
+bool sleepChapterEnd = false;  // pauses when this chapter (or track) is left
+int sleepChapter = -1;
+int sleepTrack = -1;
+
+/** The speeds per book (by progress key) and the last one used. Holds SdIoMutex. */
+JsonDocument loadSpeeds() {
+  JsonDocument doc;
+  SdIoMutex::Lock lock;
+  FsFile file = SdMan.open(SPEED_FILE, O_RDONLY);
+  if (file) {
+    deserializeJson(doc, file);
+    file.close();
+  }
+  return doc;
+}
+
+/** The book's speed: its own, else the last one used, else 1.0. */
+float speedFor(const std::string& key) {
+  const JsonDocument doc = loadSpeeds();
+  const float own = doc["books"][key] | 0.0f;
+  if (own > 0.0f) return own;
+  const float last = doc["last"] | 1.0f;
+  return last > 0.0f ? last : 1.0f;
+}
+
+void saveSpeed(const std::string& key, const float speed) {
+  JsonDocument doc = loadSpeeds();
+  doc["last"] = speed;
+  doc["books"][key] = speed;
+  std::string text;
+  serializeJson(doc, text);
+  SdIoMutex::Lock lock;
+  SdMan.mkdir("/.system");
+  FsFile file = SdMan.open(SPEED_FILE, O_WRONLY | O_CREAT | O_TRUNC);
+  if (!file) return;
+  file.write(text.data(), text.size());
+  file.close();
+}
 constexpr const char* RECENT_FILE = "/.system/audio_recent.json";
 constexpr size_t RECENT_MAX = 8;
 
@@ -1206,6 +1254,10 @@ void applySyncResult() {
  * first sync.
  */
 bool startBook(const Progress* start = nullptr) {
+  // The book's playback speed, before its stream starts.
+  bookSpeed = readAloud ? 1.0f : speedFor(progressKey);
+  speedPending = false;
+  UsbAudioSink::setSpeed(bookSpeed);
   Progress saved;
   if (start) {
     saved = *start;
@@ -1458,8 +1510,10 @@ void togglePause() {
   paused = !paused;
   // Back after a while: the book may have been listened to on another device meanwhile.
   if (!paused && millis() - pausedAtMs >= RESUME_FETCH_AFTER_MS) requestFetch();
-  if (!paused && wifiParked) {
-    // The stream was stopped to let Wi-Fi go: start it again where it was.
+  if (!paused && (wifiParked || speedPending)) {
+    // The stream was stopped to let Wi-Fi go, or the speed changed while paused (what is buffered
+    // was made at the old one): start it again where it was.
+    speedPending = false;
     startStream(positionMs);
     return;
   }
@@ -1568,6 +1622,49 @@ void setVolume(const uint8_t percent) {
   sendControl(Type::SetVolume, &value, 1);
 }
 
+void setSpeed(const float speed) {
+  if (!isOpen || readAloud) return;
+  const float clamped = std::max(TimeStretch::MIN_SPEED, std::min(TimeStretch::MAX_SPEED, speed));
+  if (clamped == bookSpeed) return;
+  bookSpeed = clamped;
+  UsbAudioSink::setSpeed(clamped);
+  saveSpeed(progressKey, clamped);
+  AudioModule::logf("Player: speed %.2fx", static_cast<double>(clamped));
+  // The output holds seconds made at the old speed: start again from what has been heard.
+  if (streamActive && !paused && !finished) {
+    startStream(positionMs);
+  } else {
+    speedPending = streamActive;
+  }
+}
+
+void setSleepTimer(const uint32_t minutes) {
+  sleepChapterEnd = false;
+  sleepTimed = minutes > 0 && isOpen;
+  sleepLeftMs = minutes * 60000u;
+  sleepTickMs = 0;
+  if (sleepTimed) AudioModule::logf("Player: sleep timer, %lu min", static_cast<unsigned long>(minutes));
+}
+
+void sleepAtChapterEnd() {
+  if (!isOpen) return;
+  sleepTimed = false;
+  sleepChapterEnd = true;
+  sleepChapter = bookChapters.empty() ? -1 : chapterAt(bookMs());
+  sleepTrack = track;
+  AudioModule::logf("Player: sleep timer, end of the chapter");
+}
+
+void adjustSleepTimer(const int32_t minutes) {
+  if (!sleepTimed) return;
+  const int64_t left = static_cast<int64_t>(sleepLeftMs) + static_cast<int64_t>(minutes) * 60000;
+  if (left <= 0) {
+    sleepTimed = false;
+    return;
+  }
+  sleepLeftMs = static_cast<uint32_t>(std::min<int64_t>(left, 24ll * 3600 * 1000));
+}
+
 void selectOutput(const audiolink::Output output) {
   const uint8_t value = static_cast<uint8_t>(output);
   sendControl(Type::SetOutput, &value, 1);
@@ -1611,6 +1708,11 @@ View view() {
   v.queuedBytes = static_cast<uint32_t>(queue.usedBytes());
   v.message = message;
   v.coverPath = isOpen ? coverPath : "";
+  v.speed = bookSpeed;
+  v.sleepActive = sleepTimed || sleepChapterEnd;
+  v.sleepAtChapterEnd = sleepChapterEnd;
+  v.sleepRemainingMs = sleepTimed ? sleepLeftMs : 0;
+  v.speedAvailable = isOpen && !readAloud && AudioOutput::headphones();
   const AudioLink::ModuleStatus module = AudioOutput::status();
   if (module.valid) {
     v.moduleState = static_cast<PlayState>(module.status.playState);
@@ -1675,8 +1777,37 @@ void logStreamHealth() {
 
 }  // namespace
 
+/** The sleep timer's countdown and end-of-chapter check (main loop). */
+void serviceSleepTimer() {
+  if (!sleepTimed && !sleepChapterEnd) return;
+  if (!isOpen || finished) {
+    sleepTimed = sleepChapterEnd = false;
+    return;
+  }
+  bool due = false;
+  if (sleepTimed) {
+    const uint32_t now = millis();
+    if (paused || !streamActive) {
+      sleepTickMs = 0;
+    } else {
+      if (sleepTickMs != 0) sleepLeftMs -= std::min(sleepLeftMs, now - sleepTickMs);
+      sleepTickMs = now;
+      due = sleepLeftMs == 0;
+    }
+  }
+  if (sleepChapterEnd && !paused) {
+    due = due || (bookChapters.empty() ? track != sleepTrack : chapterAt(bookMs()) != sleepChapter);
+  }
+  if (!due) return;
+  sleepTimed = sleepChapterEnd = false;
+  if (!paused) togglePause();
+  message = "Paused by the sleep timer";
+  AudioModule::logf("Player: sleep timer, paused");
+}
+
 void service() {
   UsbAudioSink::service();
+  serviceSleepTimer();
 #if INX_AUDIO_OUTPUT_BH1098
   if (MetalioHeadphones::takeLost() && isOpen && !paused && !finished) {
     AudioModule::logf("Player: headphones disconnected, paused");
