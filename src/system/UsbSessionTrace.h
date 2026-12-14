@@ -26,6 +26,7 @@ enum class Event : uint8_t {
   Cancelled,     ///< the user ended it on the device
   IoError,       ///< an SD read or write failed
   Exit,          ///< the screen closed (the restart follows)
+  Unplugged,     ///< the cable's power went (the charger saw it): the session ends
 };
 
 void record(Event event);

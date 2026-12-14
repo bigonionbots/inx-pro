@@ -76,6 +76,8 @@ const char* name(const uint8_t event) {
       return "SD I/O error";
     case Event::Exit:
       return "screen closed";
+    case Event::Unplugged:
+      return "cable unplugged";
   }
   return "?";
 }

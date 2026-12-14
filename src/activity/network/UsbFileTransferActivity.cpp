@@ -59,7 +59,10 @@ ButtonBounds usbActionButtonBounds(const GfxRenderer& renderer, const char* labe
 #if FREEINK_CAP_USB_MSC
 #include <SDCardManager.h>
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <HalGPIO.h>
 #include <esp32-hal-tinyusb.h>  // tud_disconnect(), tud_connect()
+
+extern HalGPIO gpio;
 #endif
 
 #include "system/UsbSessionTrace.h"
@@ -178,7 +181,8 @@ void UsbFileTransferActivity::loop() {
 #endif
 
 #if FREEINK_CAP_USB_MSC
-#if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_MURPHY_M4
+#if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_MURPHY_M4 || \
+    FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (usbSessionStarted && state != State::Disconnecting && mappedInput.hasTouch()) {
     float tapX = 0.0f;
     float tapY = 0.0f;
@@ -197,6 +201,23 @@ void UsbFileTransferActivity::loop() {
 #endif
 
   if (!usb.active()) return;
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The S31's USB has no VBUS sensing, so TinyUSB never sees the cable go: the bus only goes
+  // quiet (suspended, as an idle host leaves it) and the drive stays "mounted". The charger does
+  // see the cable's power, so once it was there and is gone for a second, the session ends.
+  if (millis() - cableCheckedMs >= 500) {
+    cableCheckedMs = millis();
+    if (gpio.isUsbConnected()) {
+      cablePowerSeen = true;
+      cableAbsentChecks = 0;
+    } else if (cablePowerSeen && ++cableAbsentChecks >= 2) {
+      UsbSessionTrace::record(UsbSessionTrace::Event::Unplugged);
+      finishAndGoBack();
+      return;
+    }
+  }
+#endif
 
   const auto usbState = usb.state();
   if (usbState != freeink::UsbMassStorageState::Disconnected && hostGone) {
@@ -396,10 +417,21 @@ void UsbFileTransferActivity::render() const {
   const char* translatedDetail = LanguageManager::translateText(detail);
   renderer.text.centered(systemFontId(), centerY - 24, translatedMessage, true);
   if (detail[0] != '\0') renderer.text.centered(systemFontId(), centerY + 10, translatedDetail, true);
-  renderer.text.centered(systemFontIdForPointSize(8), screenHeight - 30,
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_USB_MSC
+  // A button to end the session from the device (Cancel before a host mounts it).
+  const int hintY = screenHeight - kActionMargin - Button::height - 30;
+  if (usbSessionStarted && state != State::Disconnecting) {
+    const char* actionLabel = state == State::WaitingForHost ? "Cancel" : "Disconnect";
+    Button::render(renderer, usbActionButtonBounds(renderer, actionLabel), LanguageManager::translateText(actionLabel),
+                   true, systemFontId());
+  }
+#else
+  const int hintY = screenHeight - 30;
+#endif
+  renderer.text.centered(systemFontIdForPointSize(8), hintY,
                          LanguageManager::translateText(state == State::Connected || state == State::Accessed
-                                                           ? "Eject the drive before unplugging"
-                                                           : "Swipe up or press Back to cancel"),
+                                                            ? "Eject the drive before unplugging"
+                                                            : "Swipe up or press Back to cancel"),
                          true);
 #endif
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);

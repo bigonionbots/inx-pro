@@ -44,6 +44,10 @@ class UsbFileTransferActivity final : public Activity {
    *  the port, unmounts it for a moment: the session ends only if it stays gone. */
   bool hostGone = false;
   unsigned long disconnectedSinceMs = 0;
+  /** Cable presence from the charger (Metalio: TinyUSB cannot see the cable go, see loop()). */
+  bool cablePowerSeen = false;
+  uint8_t cableAbsentChecks = 0;
+  unsigned long cableCheckedMs = 0;
   static constexpr unsigned long kReconnectGraceMs = 5000;
 #endif
 

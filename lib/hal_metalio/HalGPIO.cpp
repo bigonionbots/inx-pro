@@ -70,7 +70,13 @@ void resetWatchTask(void*) {
 }  // namespace
 
 void HalGPIO::begin() {
+  // Room for a burst (the USB session trace at boot): with no waiting below, what does not fit is dropped.
+  INX_SERIAL.setTxBufferSize(2048);
   INX_SERIAL.begin(115200);
+  // Never wait for the host: with USB plugged into a computer that is not reading the port, each
+  // log line waited up to 2 s (HWCDC retries 20 x 100 ms), so touch and the UI stalled until the
+  // cable came out. Lines that do not fit in the buffer are dropped instead.
+  INX_SERIAL.setTxTimeoutMs(0);
   INX_SERIAL.printf("[METALIO][BOOT] reset_reason=%d\n", static_cast<int>(esp_reset_reason()));
 
   // Arduino boots the S31 at 240 MHz, where EPDiy's two line producers cannot keep the
