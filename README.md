@@ -33,6 +33,7 @@ Inx Pro is a community firmware for several ESP32-S3 e-paper readers. It support
 | BOOX / Onyx Picco | `picco` | Supported |
 | BOOX / Onyx Picco recovery layout | `picco-recovery` | Recovery image |
 | LilyGo T5 S3 E-Paper Pro / Pro Lite | `t5s3` | Experimental |
+| Metalio E-INK4 Plus | `metalio` | Experimental, see [docs/metalio.md](docs/metalio.md) |
 
 ## Main Features
 
