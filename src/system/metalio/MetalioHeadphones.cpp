@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -43,6 +44,7 @@ std::atomic<Mode> mode{Mode::Speaker};
 std::atomic<BtState> bt{BtState::Off};
 std::atomic<bool> hold{false};
 std::atomic<bool> lost{false};
+std::atomic<uint8_t> mediaKey{0};  // a MediaKey the player has not taken yet
 std::atomic<bool> modeAck{false};
 std::atomic<bool> connectFailed{false};
 
@@ -130,6 +132,15 @@ void handleLine(const std::string& line) {
     }
     if (found.size() < MAX_DEVICES) found.push_back(device);
     return;
+  }
+  // The headphones' buttons, as the chip passes them on (AVRCP): 2 play, 3 pause, 4 volume up,
+  // 5 volume down. The headphones keep their own idea of the state and send play and pause in
+  // turn, so each is taken as asked (pause pauses, play plays), not as a toggle.
+  if (line.rfind("AT+AVRCP=", 0) == 0) {
+    const int code = std::atoi(line.c_str() + 9);
+    if (code == 2) mediaKey.store(static_cast<uint8_t>(MediaKey::Play));
+    if (code == 3) mediaKey.store(static_cast<uint8_t>(MediaKey::Pause));
+    if (code == 2 || code == 3 || code == 4 || code == 5) return;  // volume: done by the chip or the headphones
   }
   AudioModule::logf("Chip: %s", line.c_str());
   if (line.find("INQUIRING START") != std::string::npos) {
@@ -365,6 +376,8 @@ void clearDevices() {
   std::lock_guard<std::mutex> guard(lock);
   found.clear();
 }
+
+MediaKey takeMediaKey() { return static_cast<MediaKey>(mediaKey.exchange(0)); }
 
 bool takeLost() { return lost.exchange(false); }
 

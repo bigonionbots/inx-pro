@@ -94,12 +94,41 @@ void chipTask(void*) {
  * refresh time-slices with it rather than starving it; it needs little CPU and blocks in the I2S
  * write while the DMA is full.
  */
+/**
+ * The chip drives the I2S clock, and changes it when it switches between the speaker and Bluetooth.
+ * A switch while the stream runs (a book starting before its headphones connect) can leave our
+ * slave channel out of step with no clock it follows: every write then times out, the book is
+ * silent and its position stops. So the channel is restarted (disable, enable: nothing is
+ * reallocated) after each hold for a switch, and whenever writes keep timing out.
+ */
+constexpr int STALLED_WRITES = 3;  // 3 x 500 ms with no clock
+constexpr uint32_t RESTART_EVERY_MS = 3000;
+
+void restartI2s(const char* why) {
+  metalio_audio::stopI2s();
+  const bool ok = metalio_audio::startI2s(CHIP_RATE);
+  AudioModule::logf("Audio chip: I2S restarted (%s)%s", why, ok ? "" : ", failed");
+}
+
 void feederTask(void*) {
   static int32_t wide[CHUNK_FRAMES * 2];
+  bool wasHeld = false;
+  int stalled = 0;
+  uint32_t lastRestartMs = 0;
   for (;;) {
-    if (paused.load() || rate.load() == 0 || MetalioHeadphones::holdOutput()) {
+    const bool held = MetalioHeadphones::holdOutput();
+    if (held) wasHeld = true;
+    if (paused.load() || rate.load() == 0 || held) {
       vTaskDelay(pdMS_TO_TICKS(5));
       continue;
+    }
+    if (wasHeld) {
+      wasHeld = false;
+      stalled = 0;
+      xSemaphoreTake(i2sLock, portMAX_DELAY);
+      if (rate.load() != 0) restartI2s("output route changed");
+      xSemaphoreGive(i2sLock);
+      lastRestartMs = millis();
     }
     xSemaphoreTake(ringLock, portMAX_DELAY);
     const size_t n = std::min({CHUNK_FRAMES, ringUsed, RING_FRAMES - ringTail});
@@ -117,7 +146,18 @@ void feederTask(void*) {
     // lower priority, from ever refilling it, so the ring ran nearly empty.
     xSemaphoreGive(ringLock);
     xSemaphoreTake(i2sLock, portMAX_DELAY);  // streamStop() cannot take I2S away mid-write
-    if (rate.load() != 0 && metalio_audio::write(wide, n, 500) < n) ++g_counters.writeTimeouts;
+    if (rate.load() != 0) {
+      if (metalio_audio::write(wide, n, 500) < n) {
+        ++g_counters.writeTimeouts;
+        if (++stalled >= STALLED_WRITES && millis() - lastRestartMs >= RESTART_EVERY_MS) {
+          restartI2s("no clock from the chip");
+          lastRestartMs = millis();
+          stalled = 0;
+        }
+      } else {
+        stalled = 0;
+      }
+    }
     xSemaphoreGive(i2sLock);
   }
 }
@@ -137,7 +177,7 @@ bool install() {
     AudioModule::logf("Audio chip: out of memory for the output buffer");
     return false;
   }
-  xTaskCreatePinnedToCore(feederTask, "audio_feed", 3072, nullptr, configMAX_PRIORITIES - 1, nullptr, 1);
+  xTaskCreatePinnedToCore(feederTask, "audio_feed", 4096, nullptr, configMAX_PRIORITIES - 1, nullptr, 1);
   return xTaskCreatePinnedToCore(chipTask, "audio_chip", 6144, nullptr, 2, nullptr, 1) == pdPASS;
 }
 

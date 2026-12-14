@@ -1973,6 +1973,13 @@ void service() {
     AudioModule::logf("Player: headphones disconnected, paused");
     togglePause();
   }
+  // The headphones' play and pause buttons.
+  const MetalioHeadphones::MediaKey key = MetalioHeadphones::takeMediaKey();
+  if (key != MetalioHeadphones::MediaKey::None && isOpen && !finished) {
+    const bool wantPaused = key == MetalioHeadphones::MediaKey::Pause;
+    AudioModule::logf("Player: headphones asked to %s", wantPaused ? "pause" : "play");
+    if (paused != wantPaused) togglePause();
+  }
 #endif
   if (!isOpen) return;
   if (!paused && !finished) wakeModule();

@@ -53,6 +53,12 @@ void clearDevices();
 /** True once after headphones dropped while a book played (the player pauses it). */
 bool takeLost();
 
+/** A play or pause the headphones' own buttons sent (AVRCP, through the chip). */
+enum class MediaKey : uint8_t { None, Play, Pause };
+/** The latest one, once (the player acts on it). Volume keys never come here: the chip or the
+ *  headphones handle those themselves. */
+MediaKey takeMediaKey();
+
 }  // namespace MetalioHeadphones
 
 #endif  // INX_HAS_AUDIO_MODULE && INX_AUDIO_OUTPUT_BH1098
