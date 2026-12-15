@@ -258,6 +258,11 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdateWorker() {
 
   latestVersion = doc["tag_name"].as<std::string>();
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The upstream releases have no Metalio build: without this it would fall through to x4pro.bin.
+  INX_SERIAL.printf("[%lu] [OTA] Online updates are not available for the Metalio\n", millis());
+  return NO_UPDATE;
+#endif
   constexpr const char* expectedAssetName =
 #if FREEINK_DEVICE_STICKY
       "sticky.bin";

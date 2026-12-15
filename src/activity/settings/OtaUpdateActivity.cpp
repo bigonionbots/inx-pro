@@ -157,8 +157,18 @@ void drawUpdateListRow(const GfxRenderer& renderer, const int pageWidth, const i
   }
 }
 
+/**
+ * Online updates come from the upstream project's releases, which have no build for every board
+ * (the Metalio would be offered the X4 Pro's). There they are shown greyed out and do nothing.
+ */
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+constexpr bool kOnlineUpdateAvailable = false;
+#else
+constexpr bool kOnlineUpdateAvailable = true;
+#endif
+
 void drawSourceRow(const GfxRenderer& renderer, const int itemY, const char* title, const char* description,
-                   const bool selected, const bool drawDivider) {
+                   const bool selected, const bool drawDivider, const bool disabled = false) {
   const int pageWidth = renderer.getScreenWidth();
   const int itemHeight = sourceRowHeight(renderer);
   if (selected) {
@@ -178,12 +188,17 @@ void drawSourceRow(const GfxRenderer& renderer, const int itemY, const char* tit
   const std::string shownDescription = renderer.text.truncate(
       subtitleFont, translatedDescription ? translatedDescription : "", textWidth, EpdFontFamily::REGULAR);
 
-  renderer.text.render(titleFont, kSourceSideMargin, titleY, shownTitle.c_str(), !selected,
-                       EpdFontFamily::REGULAR);
+  if (disabled) {
+    renderer.text.renderGray(titleFont, kSourceSideMargin, titleY, shownTitle.c_str(), true, EpdFontFamily::REGULAR);
+  } else {
+    renderer.text.render(titleFont, kSourceSideMargin, titleY, shownTitle.c_str(), !selected, EpdFontFamily::REGULAR);
+  }
   renderer.text.renderGray(subtitleFont, kSourceSideMargin, titleY + titleHeight + 4, shownDescription.c_str(),
                            !selected, EpdFontFamily::REGULAR);
-  renderer.bitmap.icon(LibraryFilterRight, pageWidth - kSourceSideMargin - kSourceCaretSize,
-                       itemY + (itemHeight - kSourceCaretSize) / 2, kSourceCaretSize, kSourceCaretSize);
+  if (!disabled) {
+    renderer.bitmap.icon(LibraryFilterRight, pageWidth - kSourceSideMargin - kSourceCaretSize,
+                         itemY + (itemHeight - kSourceCaretSize) / 2, kSourceCaretSize, kSourceCaretSize);
+  }
 
   if (drawDivider) {
     const int dividerY = itemY + itemHeight - 1;
@@ -259,7 +274,7 @@ void OtaUpdateActivity::onEnter() {
 
   renderingMutex = xSemaphoreCreateMutex();
   state = SOURCE_SELECTION;
-  sourceSelectedIndex = 0;
+  sourceSelectedIndex = kOnlineUpdateAvailable ? 0 : 1;
   sourceSelectionVisible = false;
   sdFirmwareSelectionVisible = false;
   updateRequired = true;
@@ -363,13 +378,15 @@ void OtaUpdateActivity::render() {
 
   if (state == SOURCE_SELECTION) {
     constexpr const char* titles[] = {"Online update", "SD card firmware"};
-    constexpr const char* descriptions[] = {"Check for a newer firmware version online",
-                                            "Install firmware from an SD card"};
+    constexpr const char* descriptions[] = {
+        kOnlineUpdateAvailable ? "Check for a newer firmware version online" : "Not available for this device yet",
+        "Install firmware from an SD card"};
     const int itemHeight = sourceRowHeight(renderer);
     for (int i = 0; i < 2; ++i) {
       const int itemY = bodyTop + i * (itemHeight + kSourceItemGap);
-      const bool selected = sourceSelectionVisible && sourceSelectedIndex == i;
-      drawSourceRow(renderer, itemY, titles[i], descriptions[i], selected, i + 1 < 2);
+      const bool disabled = i == 0 && !kOnlineUpdateAvailable;
+      const bool selected = sourceSelectionVisible && sourceSelectedIndex == i && !disabled;
+      drawSourceRow(renderer, itemY, titles[i], descriptions[i], selected, i + 1 < 2, disabled);
     }
     const auto labels = mappedInput.mapLabels("« Back", "Select", "", "");
   } else if (state == WIFI_SELECTION) {
@@ -577,6 +594,7 @@ void OtaUpdateActivity::loop() {
         if (sourceRow >= 2 || sourceRowOffset >= sourceRowHeight(renderer)) {
           return;
         }
+        if (sourceRow == 0 && !kOnlineUpdateAvailable) return;
         sourceSelectedIndex = sourceRow;
         if (sourceSelectedIndex == 0) {
           xSemaphoreTake(renderingMutex, portMAX_DELAY);
@@ -642,12 +660,13 @@ void OtaUpdateActivity::loop() {
       return;
     }
     if (mappedInput.wasPressed(MappedInputManager::Button::Up) || mappedInput.wasPressed(MappedInputManager::Button::Down)) {
-      sourceSelectedIndex = sourceSelectedIndex == 0 ? 1 : 0;
+      if (kOnlineUpdateAvailable) sourceSelectedIndex = sourceSelectedIndex == 0 ? 1 : 0;
       sourceSelectionVisible = true;
       updateRequired = true;
       return;
     }
     if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+      if (sourceSelectedIndex == 0 && !kOnlineUpdateAvailable) return;
       if (sourceSelectedIndex == 0) {
         xSemaphoreTake(renderingMutex, portMAX_DELAY);
         state = WIFI_SELECTION;
