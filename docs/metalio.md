@@ -50,6 +50,10 @@ Preview builds are on the [releases page](https://github.com/bigonionbots/inx-pr
    ```
 5. Press reset or power-cycle.
 
+To update later, write a newer `-app.bin` at `0x10000` the same way: settings, books and paired
+headphones stay. **Check for updates > Online update** is greyed out on the Metalio: it reads the
+upstream project's releases, which have no Metalio build.
+
 `PORT` is `COM3`-style on Windows (Device Manager, Ports), `/dev/ttyACM0` on Linux, `/dev/cu.usbmodem…` on macOS.
 
 ## Buttons and gestures
@@ -79,6 +83,10 @@ Audiobookshelf server, set up under Audiobookshelf in the Audiobooks menu.
   - Sleep timer: 5 to 90 minutes, or the end of the chapter.
   - Chapters, and bookmarks (synced with Audiobookshelf for books from a server).
   - The headphones' own play/pause and volume buttons work.
+- **Stuck audio chip:** after hours on, the audio chip can garble the sound, and restarting the
+  reader does not reset it (it stays powered). **Audio Output > Reset audio chip** switches it off
+  and on and reconnects the headphones (about 10 seconds). The reader also resets it by itself when
+  it stops sending audio, and at boot when it does not answer.
 - **Listening mode:** the lock at the top left of the cover freezes the screen and turns off touch,
   every button and the front light while the book plays. The headphones' buttons still work. Hold
   **volume down + the AI button** for a second to unlock.
