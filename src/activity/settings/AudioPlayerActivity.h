@@ -89,6 +89,7 @@ class AudioPlayerActivity final : public Activity {
     UseTest,
     ToggleScan,
     Forget,
+    ResetAudioChip,  ///< power-cycle the board's audio chip (BH1098)
     Connect,
   };
 

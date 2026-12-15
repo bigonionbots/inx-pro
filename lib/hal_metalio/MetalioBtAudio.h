@@ -33,6 +33,13 @@ bool command(const char* command, const char* expect, int timeoutMs, std::string
 
 /** Mode 1, the onboard speaker: AT+RX=2, 700 ms, AT+MODE=1, then waits for "SET MODE 1". */
 bool setSpeakerMode();
+/**
+ * Switches the chip's power rail (TCA9555 P1.4, shared with the 4G modem and the speaker
+ * amplifier) off and on, and waits for it to boot. A chip that has stopped answering, or that
+ * clocks garbled audio, comes back this way; restarting the S31 alone leaves it powered as it was.
+ * Ends in the chip's boot state: setSpeakerMode() next.
+ */
+void powerCycleChip();
 
 /** Sends `command` (CRLF added) without waiting for anything. */
 void send(const char* command);

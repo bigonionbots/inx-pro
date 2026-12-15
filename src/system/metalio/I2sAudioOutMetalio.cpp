@@ -76,6 +76,15 @@ void chipTask(void*) {
     ok = metalio_audio::setSpeakerMode();
     if (!ok) vTaskDelay(pdMS_TO_TICKS(1000));
   }
+  // Not answering: stuck from before the S31 restarted (it stays powered). Power it off and on.
+  for (int attempt = 0; attempt < 3 && !ok; ++attempt) {
+    if (attempt == 0) {
+      AudioModule::logf("Audio chip: no answer, power-cycling it");
+      metalio_audio::powerCycleChip();
+    }
+    ok = metalio_audio::setSpeakerMode();
+    if (!ok) vTaskDelay(pdMS_TO_TICKS(1000));
+  }
   if (ok) {
     g_state.store(State::Ready);
     ++connects;
@@ -103,6 +112,8 @@ void chipTask(void*) {
  */
 constexpr int STALLED_WRITES = 3;  // 3 x 500 ms with no clock
 constexpr uint32_t RESTART_EVERY_MS = 3000;
+constexpr int RESTARTS_BEFORE_RESET = 3;                  // channel restarts that did not help: the chip itself
+constexpr uint32_t AUTO_RESET_EVERY_MS = 10 * 60 * 1000;  // a reset that did not help is not repeated soon
 
 void restartI2s(const char* why) {
   metalio_audio::stopI2s();
@@ -114,6 +125,8 @@ void feederTask(void*) {
   static int32_t wide[CHUNK_FRAMES * 2];
   bool wasHeld = false;
   int stalled = 0;
+  int fruitlessRestarts = 0;  // since audio last got through
+  uint32_t lastAutoResetMs = 0;
   uint32_t lastRestartMs = 0;
   for (;;) {
     const bool held = MetalioHeadphones::holdOutput();
@@ -150,12 +163,21 @@ void feederTask(void*) {
       if (metalio_audio::write(wide, n, 500) < n) {
         ++g_counters.writeTimeouts;
         if (++stalled >= STALLED_WRITES && millis() - lastRestartMs >= RESTART_EVERY_MS) {
-          restartI2s("no clock from the chip");
+          if (++fruitlessRestarts > RESTARTS_BEFORE_RESET &&
+              (lastAutoResetMs == 0 || millis() - lastAutoResetMs >= AUTO_RESET_EVERY_MS)) {
+            AudioModule::logf("Audio chip: still no clock, resetting the chip");
+            MetalioHeadphones::requestChipReset();  // holds the output while it runs
+            lastAutoResetMs = millis();
+            fruitlessRestarts = 0;
+          } else {
+            restartI2s("no clock from the chip");
+          }
           lastRestartMs = millis();
           stalled = 0;
         }
       } else {
         stalled = 0;
+        fruitlessRestarts = 0;
       }
     }
     xSemaphoreGive(i2sLock);

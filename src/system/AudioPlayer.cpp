@@ -1973,6 +1973,10 @@ void service() {
     AudioModule::logf("Player: headphones disconnected, paused");
     togglePause();
   }
+  // A chip that does not answer even after a reset: say so rather than play nothing.
+  if (MetalioHeadphones::chipFailed() && message.empty()) {
+    message = "Audio chip not responding: turn the device off and on";
+  }
   // The headphones' play and pause buttons.
   const MetalioHeadphones::MediaKey key = MetalioHeadphones::takeMediaKey();
   if (key != MetalioHeadphones::MediaKey::None && isOpen && !finished) {

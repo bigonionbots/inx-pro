@@ -35,6 +35,9 @@
 #include "system/AudioOutput.h"
 #include "system/Fonts.h"
 #include "system/ListeningLock.h"
+#if INX_AUDIO_OUTPUT_BH1098
+#include "system/metalio/MetalioHeadphones.h"
+#endif
 #include "system/MappedInputManager.h"
 #include "system/ScreenComponents.h"
 #include "system/UiLayout.h"
@@ -490,6 +493,11 @@ void AudioPlayerActivity::run(const Action action, const int index) {
       break;
     case Action::Forget:
       AudioPlayer::btForget();
+      break;
+    case Action::ResetAudioChip:
+#if INX_AUDIO_OUTPUT_BH1098
+      MetalioHeadphones::requestChipReset();
+#endif
       break;
     case Action::Connect: {
       const auto devices = AudioLink::btDevices();
@@ -1308,9 +1316,15 @@ void AudioPlayerActivity::renderOutput(int y) {
   y += GAP;
   const std::string headphones = std::string("Headphones: ") + btStateName(v.btState);
   y = paragraph(smallFont, MARGIN, y, inner, headphones) + GAP;
+  y = paragraph(smallFont, MARGIN, y, inner,
+                "Pair headphones in Settings > Bluetooth > Headphones. Paired headphones connect when a book plays; "
+                "if they do not come within 10 seconds, the book plays on the speaker.") +
+      2 * GAP;
+  // The chip can get stuck (no sound, or garbled sound) and restarting the reader does not reset it.
+  button(MARGIN, y, inner, BUTTON_HEIGHT, "Reset audio chip", Action::ResetAudioChip);
+  y += BUTTON_HEIGHT + GAP;
   paragraph(smallFont, MARGIN, y, inner,
-            "Pair headphones in Settings > Bluetooth > Headphones. Paired headphones connect when a book plays; if "
-            "they do not come within 10 seconds, the book plays on the speaker.");
+            "For no sound or garbled sound: switches the audio chip off and on, then reconnects the headphones.");
   return;
 #endif
   if (v.output != audiolink::Output::Bluetooth) return;

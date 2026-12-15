@@ -101,6 +101,16 @@ void send(const char* cmd) {
   uart().print("\r\n");
 }
 
+void powerCycleChip() {
+  namespace plus = freeink::metalioplus;
+  INX_SERIAL.printf("[%lu] [BTAUDIO] power-cycling the chip\n", millis());
+  setAmplifier(false);
+  plus::setOutput(plus::PIN_RADIO_POWER, false);
+  delay(600);
+  plus::setOutput(plus::PIN_RADIO_POWER, true);
+  drain(1500);  // its boot chatter
+}
+
 bool setSpeakerMode() {
   command("AT+RX=2", nullptr, 0);
   drain(700);

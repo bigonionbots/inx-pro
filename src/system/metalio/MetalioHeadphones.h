@@ -50,6 +50,14 @@ std::string rememberedLabel();
 std::vector<AudioLink::BtDevice> devices();
 void clearDevices();
 
+/**
+ * Power-cycles the audio chip and brings back the output in use (the headphones reconnect). For a
+ * chip that stopped clocking the audio or garbles it. Runs on the chip task; any task may ask.
+ */
+void requestChipReset();
+/** True while the chip does not answer, even after a reset (the player says so). */
+bool chipFailed();
+
 /** True once after headphones dropped while a book played (the player pauses it). */
 bool takeLost();
 

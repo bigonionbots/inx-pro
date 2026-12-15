@@ -34,6 +34,10 @@ constexpr uint32_t CONNECT_WAIT_MS = 10000;
 constexpr uint32_t RETRY_AFTER_MS = 60000;
 /** The chip may reconnect stored headphones by itself on entering mode 2: give it this first. */
 constexpr uint32_t SELF_RECONNECT_MS = 2000;
+/** The chip's own rejoin: waited for while it last said so within REJOIN_QUIET_MS, up to the max. */
+constexpr uint32_t REJOIN_QUIET_MS = 8000;
+constexpr uint32_t REJOIN_WAIT_MAX_MS = 25000;
+constexpr uint32_t RETRY_AFTER_RESET_MS = 30000;
 constexpr uint32_t MODE_SETTLE_MS = 700;
 constexpr uint32_t MODE_ACK_MS = 1500;
 constexpr size_t MAX_DEVICES = 24;
@@ -61,6 +65,11 @@ std::atomic<int> scanRequest{-1};   // 1 start, 0 stop
 std::atomic<bool> connectRequest{false};
 uint8_t connectAddress[6] = {};
 std::atomic<bool> forgetRequest{false};
+std::atomic<bool> resetRequest{false};
+std::atomic<uint32_t> rejoiningSinceMs{0};
+uint32_t retryAfterResetAt = 0;  // chip task: one more try for the headphones a reset did not bring back  // the chip
+                                 // said it is reconnecting the headphones itself
+std::atomic<bool> failed{false};
 std::atomic<bool> playRequest{false};
 uint32_t lastFailMs = 0;
 bool failedOnce = false;
@@ -143,6 +152,7 @@ void handleLine(const std::string& line) {
     if (code == 2 || code == 3 || code == 4 || code == 5) return;  // volume: done by the chip or the headphones
   }
   AudioModule::logf("Chip: %s", line.c_str());
+  if (line.rfind("RECONNECT DEVICE NAME:", 0) == 0 && line.size() > 22) rejoiningSinceMs.store(millis() | 1u);
   if (line.find("INQUIRING START") != std::string::npos) {
     bt.store(BtState::Scanning);
   } else if (line.find("INQ COMPLETE") != std::string::npos) {
@@ -216,8 +226,12 @@ void toSpeaker() {
   hold.store(false);
 }
 
-/** Connects `address` (the chip may have done it itself); false falls back to the speaker. */
-bool connectTo(const uint8_t address[6]) {
+/**
+ * Connects `address` (the chip may have done it itself); false falls back to the speaker.
+ * `afterReset`: just after the chip's power came back, when the headphones (in use a moment ago)
+ * take a while to accept it and the chip's own rejoin is worth waiting longer for.
+ */
+bool connectTo(const uint8_t address[6], const bool afterReset = false) {
   if (!switchMode(Mode::Bluetooth)) {
     toSpeaker();
     return false;
@@ -226,7 +240,20 @@ bool connectTo(const uint8_t address[6]) {
   if (bt.load() != BtState::Connected) {
     bt.store(BtState::Connecting);
     connectFailed.store(false);
-    if (!pump(SELF_RECONNECT_MS, [] { return bt.load() == BtState::Connected; })) {
+    bool connected = pump(SELF_RECONNECT_MS, [] { return bt.load() == BtState::Connected; });
+    // Rejoining them itself (after a power-up it always does): let it finish. A connect sent over
+    // it leaves a link that says connected but carries no audio.
+    // It retries on its own when the headphones are slow to take it back (just after the chip's
+    // power went, they took two tries, 7 s apart): wait as long as it keeps saying so.
+    const uint32_t waitStart = millis();
+    const uint32_t waitMax = afterReset ? REJOIN_WAIT_MAX_MS : CONNECT_WAIT_MS;
+    while (!connected && millis() - waitStart < waitMax) {
+      const uint32_t rejoining = rejoiningSinceMs.load();
+      if (rejoining == 0 || millis() - rejoining >= REJOIN_QUIET_MS) break;
+      connected = pump(250, [] { return bt.load() == BtState::Connected; });
+    }
+    if (!connected) {
+      connectFailed.store(false);  // a timeout of its own rejoin is not this connect failing
       metalio_audio::send(("AT+CONNECT=" + hex(address)).c_str());
       pump(CONNECT_WAIT_MS, [] { return bt.load() == BtState::Connected || connectFailed.load(); });
     }
@@ -254,6 +281,58 @@ bool connectTo(const uint8_t address[6]) {
   return true;
 }
 
+bool rememberedCopy(uint8_t out[6]);
+
+/** The chip off and on, then the output it had (headphones reconnect, or the speaker). */
+void resetChip() {
+  hold.store(true);
+  // Headphones connected: end the link properly first (speaker mode disconnects them). Cut without
+  // it they think it is still up and refuse the chip for ~30 s. A chip too stuck to answer is cut
+  // anyway.
+  if (mode.load() == Mode::Bluetooth) {
+    metalio_audio::send("AT+RX=2");
+    pump(MODE_SETTLE_MS);
+    modeAck.store(false);
+    metalio_audio::send("AT+MODE=1");
+    pump(MODE_ACK_MS, [] { return modeAck.load(); });
+  }
+  rejoiningSinceMs.store(0);
+  metalio_audio::powerCycleChip();
+  mode.store(Mode::Speaker);  // its boot mode, confirmed below
+  bt.store(BtState::Off);
+  uint8_t address[6];
+  // Headphones in use: to Bluetooth mode at once, where the chip rejoins them by itself. Going by the
+  // speaker first interrupted that rejoin.
+  if (preferred == Output::Bluetooth && rememberedCopy(address)) {
+    failedOnce = false;
+    if (connectTo(address, true)) {
+      failed.store(false);
+      AudioModule::logf("Audio chip: reset, headphones back");
+      return;
+    }
+    // On the speaker now; below confirms the chip answers at all. The headphones may only have
+    // been slow to take the chip back: one more try later.
+    retryAfterResetAt = millis() + RETRY_AFTER_RESET_MS;
+  }
+  bool ok = false;
+  for (int attempt = 0; attempt < 3 && !ok; ++attempt) {
+    modeAck.store(false);
+    metalio_audio::send("AT+RX=2");
+    pump(MODE_SETTLE_MS);
+    metalio_audio::send("AT+MODE=1");
+    ok = pump(MODE_ACK_MS, [] { return modeAck.load(); });
+  }
+  failed.store(!ok);
+  if (!ok) {
+    AudioModule::logf("Audio chip: no answer after a reset");
+    hold.store(false);
+    return;
+  }
+  AudioModule::logf("Audio chip: reset, speaker mode");
+  metalio_audio::setAmplifier(streaming());
+  hold.store(false);
+}
+
 bool rememberedCopy(uint8_t out[6]) {
   std::lock_guard<std::mutex> guard(lock);
   if (hasRemembered) std::memcpy(out, rememberedAddress, 6);
@@ -269,6 +348,16 @@ bool rememberedCopy(uint8_t out[6]) {
   uint8_t address[6];
   for (;;) {
     pump(0);
+
+    if (resetRequest.exchange(false)) resetChip();
+    if (retryAfterResetAt != 0 && static_cast<int32_t>(millis() - retryAfterResetAt) >= 0) {
+      retryAfterResetAt = 0;
+      if (preferred == Output::Bluetooth && bt.load() != BtState::Connected && rememberedCopy(address)) {
+        AudioModule::logf("Headphones: trying again after the reset");
+        failedOnce = false;
+        connectTo(address);
+      }
+    }
 
     if (forgetRequest.exchange(false)) {
       {
@@ -376,6 +465,10 @@ void clearDevices() {
   std::lock_guard<std::mutex> guard(lock);
   found.clear();
 }
+
+void requestChipReset() { resetRequest.store(true); }
+
+bool chipFailed() { return failed.load(); }
 
 MediaKey takeMediaKey() { return static_cast<MediaKey>(mediaKey.exchange(0)); }
 
