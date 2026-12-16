@@ -5,12 +5,12 @@
 
 #include "ReaderActivity.h"
 
+#include <GfxRenderer.h>
+#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
 #include <functional>
-
-#include <GfxRenderer.h>
 
 #include "Epub.h"
 #include "Epub/EpubActivity.h"
@@ -271,7 +271,9 @@ void ReaderActivity::onEnter() {
   const unsigned long openStart = millis();
   ActivityWithSubactivity::onEnter();
 
-  INX_SERIAL.printf("[%lu] [OPEN-TIME] reader enter path=%s\n", openStart, initialBookPath.c_str());
+  INX_SERIAL.printf("[%lu] [OPEN-TIME] reader enter path=%s (internal RAM %u free, DMA %u)\n", openStart,
+                    initialBookPath.c_str(), static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)));
 
   if (initialBookPath.empty()) {
     if (onGoBack) {

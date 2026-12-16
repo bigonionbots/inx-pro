@@ -634,6 +634,9 @@ void KOReaderSyncActivity::performExtendedSync(const bool returnToBook) {
 
 void KOReaderSyncActivity::onEnter() {
   ActivityWithSubactivity::onEnter();
+  INX_SERIAL.printf("[%lu] [KOSync] screen opened (internal RAM %u free, DMA %u)\n", millis(),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)));
 
   renderingMutex = xSemaphoreCreateMutex();
 
@@ -664,7 +667,9 @@ void KOReaderSyncActivity::startSync() {
     return;
   }
 
-  INX_SERIAL.printf("[%lu] [KOSync] Turning on WiFi...\n", millis());
+  INX_SERIAL.printf("[%lu] [KOSync] Turning on WiFi... (internal RAM %u free, DMA %u)\n", millis(),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)));
 #if FREEINK_CAP_BLE_HID_HOST
   if (!bluetoothStoppedForSync && bluetoothRunning()) {
     stopBluetooth();

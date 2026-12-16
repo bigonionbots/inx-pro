@@ -23,6 +23,7 @@
 #include <deque>
 #include <iterator>
 #include <memory>
+#include <optional>
 
 #include "AudioLink.h"
 #include "AudioModule.h"
@@ -499,6 +500,11 @@ void syncTaskMain(void*) {
   uint64_t ownPushUpdateMs = 0;
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    // One Wi-Fi session for the whole queue: closing a book queues the position, the listening
+    // sessions and the bookmarks, and each joining Wi-Fi on its own meant five joins of ~5 s in a
+    // row. Off again once the queue is empty (a lingering Wi-Fi was switched off under KOReader sync).
+    std::optional<AbsWifi::Use> session;
+    std::string sessionError;
     for (;;) {
       SyncRequest request;
       MarksRequest marks;
@@ -518,6 +524,8 @@ void syncTaskMain(void*) {
       }
       xSemaphoreGive(syncLock);
       if (!any) break;
+      // A job that only runs on a connection already up (onlyIfConnected) does not start Wi-Fi.
+      if (!session && (isMarks || !request.onlyIfConnected)) session.emplace(sessionError);
       if (isMarks) {
         runMarks(marks);
         continue;

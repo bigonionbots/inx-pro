@@ -693,7 +693,14 @@ void setup() {
   // malloc() keeps blocks under 4 KB (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL) in internal RAM. A long
   // audiobook scatters strings, chapter lists and MP4 tables through it, which left the Wi-Fi driver
   // without DMA blocks on the T5. From 256 bytes up, PSRAM first.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // On the Metalio from 32 bytes: a chapter's layout makes thousands of small objects (words, lines),
+  // which took ~20 KB of DMA-capable internal RAM as a book opened and left Wi-Fi (KOReader sync)
+  // unable to connect. What must be internal (drivers, DMA, FreeRTOS) asks for it explicitly.
+  heap_caps_malloc_extmem_enable(32);
+#else
   heap_caps_malloc_extmem_enable(256);
+#endif
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_BLE_HID_HOST
   // The Wi-Fi driver, once and early, while internal RAM is in one piece (WifiInitMetalio.cpp).
   metalioWifiPreinit();

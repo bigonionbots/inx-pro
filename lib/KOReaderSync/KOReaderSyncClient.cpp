@@ -42,7 +42,13 @@ constexpr int HTTP_BUF_SIZE = 1024;
 // conservative internal-heap floor for Wi-Fi/lwIP and small TLS metadata, but
 // do not reject a request merely because the old all-internal 55 KB threshold
 // is unavailable.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+// The Metalio's TLS buffers are in PSRAM (the Audiobookshelf client routes mbedTLS there), and its
+// own syncs run in ~28 KB of internal RAM; 32 KB stopped KOReader sync while a book was open.
+constexpr uint32_t MIN_HEAP_FOR_TLS = 20000;
+#else
 constexpr uint32_t MIN_HEAP_FOR_TLS = 32000;
+#endif
 constexpr size_t METADATA_FIELD_MAX_BYTES = 512;
 constexpr size_t CLIPPING_BATCH_SIZE = 50;
 

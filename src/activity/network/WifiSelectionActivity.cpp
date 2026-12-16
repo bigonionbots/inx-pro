@@ -140,8 +140,10 @@ void WifiSelectionActivity::onEnter() {
 
   renderingMutex = xSemaphoreCreateMutex();
 
-  INX_SERIAL.printf("[%lu] [WIFI] enter mutex=%p mode=%d status=%d scan=%d\n", millis(), renderingMutex,
-                 static_cast<int>(WiFi.getMode()), static_cast<int>(WiFi.status()), WiFi.scanComplete());
+  INX_SERIAL.printf("[%lu] [WIFI] enter mutex=%p mode=%d status=%d scan=%d internal=%u dma=%u\n", millis(),
+                    renderingMutex, static_cast<int>(WiFi.getMode()), static_cast<int>(WiFi.status()),
+                    WiFi.scanComplete(), static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)));
 
   state = WifiSelectionState::SAVED_NETWORKS;
   updateRequired = true;
