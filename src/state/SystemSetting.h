@@ -459,6 +459,8 @@ class SystemSetting {
     READ_ALOUD_UNDERLINE_COUNT
   };
   uint8_t readAloudUnderline = READ_ALOUD_UNDERLINE_SENTENCE;
+  /** Games (puzzles, stories) in Apps (INX_HAS_PUZZLES / INX_HAS_IF builds). Off: not everyone wants them. */
+  uint8_t showGames = 0;
 
   /** Book image quality (READER_IMAGE_QUALITY): 0=Low(1-bit), 1=Medium(fast 2-bit grayscale),
    *  2=High(quality 2-bit grayscale with text preserved). */

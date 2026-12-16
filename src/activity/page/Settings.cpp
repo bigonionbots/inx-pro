@@ -116,6 +116,9 @@ std::vector<SettingInfo> buildSystemSettings() {
                                        FontManager::readerFontFamilyEnumLabels(), GroupType::DEVICE_DISPLAY));
   settings.push_back(SettingInfo::Enum("Text size", &SystemSetting::systemTextSize, {"Small", "Medium", "Large"},
                                        GroupType::DEVICE_DISPLAY));
+#if INX_HAS_PUZZLES || INX_HAS_IF
+  settings.push_back(SettingInfo::Toggle("Show games", &SystemSetting::showGames, GroupType::DEVICE_DISPLAY));
+#endif
   settings.push_back(SettingInfo::Separator("Clock", GroupType::CLOCK));
   settings.push_back(SettingInfo::Action("Face", GroupType::CLOCK));
   settings.push_back(

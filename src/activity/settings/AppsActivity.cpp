@@ -73,7 +73,9 @@ int AppsActivity::rowHeight() const {
 }
 
 int AppsActivity::visibleItemCount() const {
-  return SETTINGS.disableStatistics != 0 ? kMenuItemCount - 1 : kMenuItemCount;
+  // Games is the last row: hidden unless Settings > Show games.
+  const int hiddenGames = SETTINGS.showGames ? 0 : kGameRows;
+  return (SETTINGS.disableStatistics != 0 ? kMenuItemCount - 1 : kMenuItemCount) - hiddenGames;
 }
 
 int AppsActivity::itemIndex(const int visibleIndex) const {
