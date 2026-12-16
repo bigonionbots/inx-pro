@@ -78,6 +78,7 @@ class LocalServer {
   void handlePluginAsset() const;
   void handleNotFound() const;
   void handleStatus() const;
+  void handleScreenshot();  ///< GET /api/screenshot: the screen as a 1-bit BMP
   void handleRecentBooksData() const;
   void handleRecentListenedData() const;
   void handleRecentBookDelete() const;

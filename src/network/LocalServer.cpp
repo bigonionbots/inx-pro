@@ -52,6 +52,9 @@
 #include "state/BookState.h"
 #include "state/RecentBooks.h"
 #include "system/FontManager.h"
+#ifndef INX_SIMULATOR_WEB_ONLY
+#include "util/Screenshot.h"
+#endif
 #include "util/StringUtils.h"
 #endif
 #include "KOReaderCredentialStore.h"
@@ -611,6 +614,9 @@ void LocalServer::begin() {
   server->on(UriGlob("/js/plugin/*"), HTTP_GET, [this] { handlePluginPageJs(); });
 
   server->on("/api/status", HTTP_GET, [this] { handleStatus(); });
+#ifndef INX_SIMULATOR_WEB_ONLY
+  server->on("/api/screenshot", HTTP_GET, [this] { handleScreenshot(); });
+#endif
   server->on("/api/recent", HTTP_GET, [this] { handleRecentBooksData(); });
   server->on("/api/recent", HTTP_DELETE, [this] { handleRecentBookDelete(); });
   server->on("/api/recent-listened", HTTP_GET, [this] { handleRecentListenedData(); });
@@ -2708,5 +2714,19 @@ void LocalServer::handleOpdsDelete() const {
   } else {
     server->send(404, "text/plain", "Not found");
   }
+}
+#endif
+
+#ifndef INX_SIMULATOR_WEB_ONLY
+/** The screen as you see it, streamed as a BMP (black and white; see Screenshot.h). */
+void LocalServer::handleScreenshot() {
+  server->sendHeader("Content-Disposition", "inline; filename=\"screenshot.bmp\"");
+  server->sendHeader("Cache-Control", "no-store");
+  server->setContentLength(Screenshot::size(render));
+  server->send(200, "image/bmp", "");
+  Screenshot::write(render, [this](const uint8_t* data, const size_t length) {
+    server->sendContent(reinterpret_cast<const char*>(data), length);
+    return true;
+  });
 }
 #endif
