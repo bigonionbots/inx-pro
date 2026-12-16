@@ -83,9 +83,10 @@ void metalioWifiPreinit();
 #include "system/FontManager.h"
 #include "system/Fonts.h"
 #include "system/Frontlight.h"
-#include "system/ScreenComponents.h"
 #include "system/GlobalGestureHandler.h"
 #include "system/MappedInputManager.h"
+#include "system/ScreenComponents.h"
+#include "util/Screenshot.h"
 #if FREEINK_CAP_BLE_HID_HOST
 #include "system/BleMapping.h"
 #include "system/Bluetooth.h"
@@ -773,6 +774,36 @@ void loop() {
   syncStickyPowerButtonMode();
   gpio.update();
   logButtonEdges();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // AI + volume up: a screenshot to /screenshots (AI + volume down is listening mode's unlock).
+  {
+    static bool shotHeld = false;
+    const bool volumeUp = gpio.isPressed(HalGPIO::BTN_UP) && gpio.pressedVolumeKey() == HalGPIO::VolumeKey::Up;
+    if (volumeUp && gpio.isAiButtonPressed()) {
+      if (!shotHeld) {
+        shotHeld = true;
+        std::string path;
+        std::string stamp;  // from the battery-backed clock: the system time is only set once synced
+        HalGPIO::DateTime clock;
+        if (gpio.readDateTime(clock) && clock.year >= 2024) {
+          char text[20];
+          snprintf(text, sizeof(text), "%04u%02u%02u-%02u%02u%02u", clock.year, clock.month, clock.day, clock.hour,
+                   clock.minute, clock.second);
+          stamp = text;
+        }
+        const bool saved = Screenshot::save(renderer, path, stamp);
+        INX_SERIAL.printf("[%lu] [SHOT] %s %s\n", millis(), saved ? "saved" : "failed", path.c_str());
+        if (saved && frontlight.brightness() > 0) {  // a blink says it is taken; the screen is left alone
+          frontlight.off();
+          delay(150);
+          frontlight.on();
+        }
+      }
+    } else {
+      shotHeld = false;
+    }
+  }
+#endif
 #if FREEINK_CAP_BLE_HID_HOST
   const bool bleActivity = pollBluetoothInput();
 #else
@@ -907,10 +938,10 @@ void loop() {
   const bool allowGlobalExitGesture = !isHomeActivity(currentActivity) && !isBookReaderActivity(currentActivity) &&
                                       !isSettingsActivity(currentActivity);
 
-
-  if (globalGestureHandler.handleInput(input, allowGlobalExitGesture, !isBookReaderActivity(currentActivity),
-                                       [] { input.injectButtonEdge(MappedInputManager::Button::Back); },
-                                       [] { onGoToHome(); })) {
+  const bool globalGestures = !currentActivity || currentActivity->allowGlobalGestures();
+  if (globalGestures && globalGestureHandler.handleInput(
+                            input, allowGlobalExitGesture, !isBookReaderActivity(currentActivity),
+                            [] { input.injectButtonEdge(MappedInputManager::Button::Back); }, [] { onGoToHome(); })) {
     delay(10);
     return;
   }
