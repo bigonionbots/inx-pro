@@ -155,6 +155,10 @@ void HalGPIO::update() {
     pressedVolumeKey_ = (keys & (1u << plus::PIN_VOLUME_UP))     ? VolumeKey::Up
                         : (keys & (1u << plus::PIN_VOLUME_DOWN)) ? VolumeKey::Down
                                                                  : VolumeKey::None;
+    bezelSwap_ = pressedVolumeKey_ == VolumeKey::None;
+  } else if (!inputMgr.isPressed(BTN_UP) && !inputMgr.isPressed(BTN_DOWN) && !inputMgr.wasReleased(BTN_UP) &&
+             !inputMgr.wasReleased(BTN_DOWN)) {
+    bezelSwap_ = false;  // kept through the release edge, so a press and its release name the same key
   }
   const auto& touch = BoardConfig::ACTIVE.touch;
   touchGesture.update(inputMgr, touch.rawMaxX - touch.rawMinX, touch.rawMaxY - touch.rawMinY);
@@ -207,16 +211,23 @@ unsigned long HalGPIO::lastTouchHeldMs() const { return inputMgr.lastTouchHeldMs
 
 void HalGPIO::injectOneShotPress(uint8_t) {}
 
-bool HalGPIO::isPressed(uint8_t buttonIndex) const { return inputMgr.isPressed(buttonIndex); }
+uint8_t HalGPIO::mapButton(const uint8_t buttonIndex) const {
+  if (!bezelSwap_) return buttonIndex;
+  if (buttonIndex == BTN_UP) return BTN_DOWN;
+  if (buttonIndex == BTN_DOWN) return BTN_UP;
+  return buttonIndex;
+}
+
+bool HalGPIO::isPressed(uint8_t buttonIndex) const { return inputMgr.isPressed(mapButton(buttonIndex)); }
 
 bool HalGPIO::wasPressed(uint8_t buttonIndex) const {
-  return inputMgr.wasPressed(buttonIndex) || ((touchPressedEvents >> buttonIndex) & 1);
+  return inputMgr.wasPressed(mapButton(buttonIndex)) || ((touchPressedEvents >> buttonIndex) & 1);
 }
 
 bool HalGPIO::wasAnyPressed() const { return inputMgr.wasAnyPressed() || touchPressedEvents != 0; }
 
 bool HalGPIO::wasReleased(uint8_t buttonIndex) const {
-  return inputMgr.wasReleased(buttonIndex) || ((touchReleasedEvents >> buttonIndex) & 1);
+  return inputMgr.wasReleased(mapButton(buttonIndex)) || ((touchReleasedEvents >> buttonIndex) & 1);
 }
 
 bool HalGPIO::wasAnyReleased() const { return inputMgr.wasAnyReleased() || touchReleasedEvents != 0; }

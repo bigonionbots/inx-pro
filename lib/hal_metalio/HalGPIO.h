@@ -131,6 +131,11 @@ class HalGPIO {
 
   bool suppressTouchUntilRelease = false;
   VolumeKey pressedVolumeKey_ = VolumeKey::None;
+  /** The press under way is a bezel key: its Up/Down are swapped, so the left grey key is Previous
+   *  (Up) and the right one Next (Down). The SDK reports them the other way round (vendor layout:
+   *  HOME, NEXT, PREV); the volume rocker is left as it is. */
+  bool bezelSwap_ = false;
+  uint8_t mapButton(uint8_t buttonIndex) const;
 };
 
 extern HalGPIO gpio;
