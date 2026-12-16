@@ -68,6 +68,7 @@ void metalioWifiPreinit();
 #endif
 #if INX_HAS_IF
 #include "activity/settings/IfLibraryActivity.h"
+#include "activity/settings/IfdbActivity.h"
 #include "activity/settings/IfPlayActivity.h"
 #endif
 #include "activity/settings/ListeningStatsActivity.h"
@@ -473,6 +474,11 @@ void onGoToGames() {
 /** Games -> Stories: interactive fiction on the card. */
 void onGoToStories() {
   switchTo<IfLibraryActivity>(render, input, [] { onGoToGames(); });
+}
+
+/** Stories -> Find stories: the Interactive Fiction Database. */
+void onGoToIfdb() {
+  switchTo<IfdbActivity>(render, input, [] { onGoToStories(); });
 }
 
 /** A story: leaving it restarts the reader into Stories (IfEngine), so onClose is not reached. */

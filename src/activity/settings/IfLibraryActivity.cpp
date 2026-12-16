@@ -18,6 +18,7 @@
 #include "util/SdIoMutex.h"
 
 extern void onPlayStory(const std::string& path, const std::string& title);
+extern void onGoToIfdb();
 
 namespace {
 constexpr int MARGIN = 20;
@@ -90,6 +91,10 @@ void IfLibraryActivity::loop() {
           onPlayStory(std::string(FOLDER) + "/" + s.file, s.title);
           return;
         }
+        if (t.index == -3) {
+          onGoToIfdb();
+          return;
+        }
         if (t.index == -1) first = std::max(0, first - rows);
         if (t.index == -2 && first + rows < static_cast<int>(stories.size())) first += rows;
         updateRequired = true;
@@ -119,10 +124,17 @@ void IfLibraryActivity::render() {
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
   constexpr int smallFont = LIBRON_10_FONT_ID;
+  // Find stories (IFDB) at the top.
+  renderer.rectangle.fill(MARGIN, y, inner, BUTTON_HEIGHT, true, true);
+  const char* find = "Find stories (IFDB)";
+  renderer.text.render(font, MARGIN + (inner - renderer.text.getWidth(font, find)) / 2,
+                       y + (BUTTON_HEIGHT - renderer.text.getLineHeight(font)) / 2, find, false);
+  targets.push_back({MARGIN, y, inner, BUTTON_HEIGHT, -3});
+  y += BUTTON_HEIGHT + GAP;
   if (stories.empty()) {
     renderer.text.render(font, MARGIN, y, "No stories on the card yet.", true, EpdFontFamily::BOLD);
     y += renderer.text.getLineHeight(font) + GAP;
-    renderer.text.render(smallFont, MARGIN, y, "Put Z-machine stories (.z5, .z8, .zblorb) in /games/if.");
+    renderer.text.render(smallFont, MARGIN, y, "Find one above, or put Z-machine stories (.z5, .z8) in /games/if.");
     renderer.displayBuffer();
     return;
   }

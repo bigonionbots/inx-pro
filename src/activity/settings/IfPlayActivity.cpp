@@ -366,7 +366,16 @@ void IfPlayActivity::renderStory(const int top, const int bottom) {
     if (phase == Phase::Playing) openAtEnd = false;
   }
   const int lineH = renderer.text.getLineHeight(STORY_FONT);
-  pageLines = std::max(1, (bottom - top) / lineH);
+  // A story longer than the page gives up a strip at the bottom to Up and More (they had covered
+  // text at the right edge).
+  constexpr int PAGER_H = 44;
+  int textBottom = bottom;
+  pageLines = std::max(1, (textBottom - top) / lineH);
+  const bool paging = lines.size() > static_cast<size_t>(pageLines);
+  if (paging) {
+    textBottom = bottom - PAGER_H - GAP;
+    pageLines = std::max(1, (textBottom - top) / lineH);
+  }
   if (topLine >= lines.size() || lines.size() - topLine <= static_cast<size_t>(pageLines)) {
     topLine = lines.size() > static_cast<size_t>(pageLines) ? lines.size() - pageLines : 0;
   }
@@ -387,12 +396,12 @@ void IfPlayActivity::renderStory(const int top, const int bottom) {
     }
     y += lineH;
   }
-  // More above / below: small arrows at the right edge, tappable.
-  if (topLine > 0) {
-    button(renderer.getScreenWidth() - MARGIN - 110, top, 110, 44, "Up", Action::PageUp, 0);
-  }
-  if (topLine + pageLines < lines.size()) {
-    button(renderer.getScreenWidth() - MARGIN - 110, bottom - 44, 110, 44, "More", Action::PageDown, 0, true);
+  if (paging) {
+    const int pagerY = bottom - PAGER_H;
+    if (topLine > 0) button(MARGIN, pagerY, 120, PAGER_H, "Up", Action::PageUp, 0);
+    if (topLine + pageLines < lines.size()) {
+      button(renderer.getScreenWidth() - MARGIN - 120, pagerY, 120, PAGER_H, "More", Action::PageDown, 0, true);
+    }
   }
 }
 
