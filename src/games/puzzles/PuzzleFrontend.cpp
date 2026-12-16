@@ -88,8 +88,8 @@ PuzzleFrontend* timerOwner(frontend* fe) { return reinterpret_cast<PuzzleFronten
 
 /** Digits look right with their glyph height at about 70% of the collection's font size. */
 constexpr int kDigitHeightPct = 70;
-constexpr int kFonts[] = {LIBRON_8_FONT_ID,  LIBRON_10_FONT_ID, LIBRON_12_FONT_ID,
-                          LIBRON_14_FONT_ID, LIBRON_16_FONT_ID, LIBRON_18_FONT_ID};
+/** The sizes tried for a digit, in the chosen system font (Settings); Libron when it lacks one. */
+constexpr int kFontSizes[] = {8, 10, 12, 14, 16, 18};
 
 }  // namespace
 
@@ -449,13 +449,14 @@ void PuzzleFrontend::drawText(const int x, const int y, const int fontSize, cons
   const auto digitHeight = [&](const int font) {
     return renderer.text.getFontAscenderSize(font) - renderer.text.getGlyphTopInset(font, '8', weight);
   };
-  int font = kFonts[0];
+  int font = systemFontIdForPointSize(kFontSizes[0]);
   int scale = 100;
-  for (const int candidate : kFonts) {
+  for (const int size : kFontSizes) {
+    const int candidate = systemFontIdForPointSize(size);
     if (digitHeight(candidate) <= wanted) font = candidate;
   }
   if (digitHeight(font) < wanted * 85 / 100) {
-    font = kFonts[sizeof(kFonts) / sizeof(kFonts[0]) - 1];
+    font = systemFontIdForPointSize(kFontSizes[sizeof(kFontSizes) / sizeof(kFontSizes[0]) - 1]);
     scale = std::clamp(wanted * 100 / std::max(1, digitHeight(font)), 50, 250);
   }
   const int ascender = renderer.text.getFontAscenderSize(font) * scale / 100;

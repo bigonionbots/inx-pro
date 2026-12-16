@@ -275,7 +275,7 @@ unsigned dayOfMonth(const int64_t number) {
 /** Bars over a baseline, the tallest at `height`, a label under each (null: none). */
 void bars(const GfxRenderer& renderer, const int x, const int y, const int width, const int height,
           const uint32_t* values, const int count, const std::string* labels) {
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(10);
   uint32_t most = 1;
   for (int i = 0; i < count; ++i) most = std::max(most, values[i]);
   const int slot = width / count;
@@ -300,7 +300,7 @@ void ListeningStatsActivity::renderFigures(int y, const Figures& figures) {
   const int height = renderer.getScreenHeight();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(10);
   const int lineHeight = renderer.text.getLineHeight(font);
   const int smallLine = renderer.text.getLineHeight(smallFont);
   const bool landscape = width > height;

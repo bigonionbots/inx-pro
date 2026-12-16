@@ -315,10 +315,11 @@ void IfdbActivity::render() {
   }
   if (!message.empty()) {
     renderer.text.render(
-        LIBRON_12_FONT_ID, MARGIN, y,
-        renderer.text.truncate(LIBRON_12_FONT_ID, message.c_str(), renderer.getScreenWidth() - 2 * MARGIN).c_str(),
+        systemFontIdForPointSize(12), MARGIN, y,
+        renderer.text.truncate(systemFontIdForPointSize(12), message.c_str(), renderer.getScreenWidth() - 2 * MARGIN)
+            .c_str(),
         true, EpdFontFamily::BOLD);
-    y += renderer.text.getLineHeight(LIBRON_12_FONT_ID) + GAP;
+    y += renderer.text.getLineHeight(systemFontIdForPointSize(12)) + GAP;
   }
   switch (view) {
     case View::Lists:
@@ -343,7 +344,7 @@ void IfdbActivity::renderLists(int y) {
   button(MARGIN, y, inner, BUTTON_HEIGHT, "Search IFDB...", Action::Search, 0, true);
   y += BUTTON_HEIGHT + 2 * GAP;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(10);
   for (int i = 0; i < LIST_COUNT; ++i) {
     renderer.text.render(font, MARGIN, y + 14, LISTS[i].label, true, EpdFontFamily::BOLD);
     renderer.text.render(smallFont, MARGIN, y + 20 + renderer.text.getLineHeight(font), LISTS[i].subtitle);
@@ -362,9 +363,9 @@ void IfdbActivity::renderResults(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_10_FONT_ID;
-  renderer.text.render(LIBRON_12_FONT_ID, MARGIN, y, listTitle.c_str(), true, EpdFontFamily::BOLD);
-  y += renderer.text.getLineHeight(LIBRON_12_FONT_ID) + 6;
+  const int smallFont = systemFontIdForPointSize(10);
+  renderer.text.render(systemFontIdForPointSize(12), MARGIN, y, listTitle.c_str(), true, EpdFontFamily::BOLD);
+  y += renderer.text.getLineHeight(systemFontIdForPointSize(12)) + 6;
   const int pagerTop = renderer.getScreenHeight() - MARGIN - BUTTON_HEIGHT;
   rowsShown = std::max(1, (pagerTop - GAP - y) / ROW_HEIGHT);
   const int count = static_cast<int>(games.size());
@@ -399,9 +400,9 @@ void IfdbActivity::renderDetails(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(10);
   const Ifdb::Game& g = details.game;
-  y = paragraph(LIBRON_16_FONT_ID, MARGIN, y, inner, g.title, renderer.getScreenHeight());
+  y = paragraph(systemFontIdForPointSize(16), MARGIN, y, inner, g.title, renderer.getScreenHeight());
   std::string meta = g.author;
   if (!g.year.empty()) meta += ", " + g.year;
   y = paragraph(font, MARGIN, y + 2, inner, meta, renderer.getScreenHeight());
@@ -432,7 +433,7 @@ void IfdbActivity::renderDetails(int y) {
     text += "\nTags: ";
     for (size_t i = 0; i < details.tags.size(); ++i) text += (i ? ", " : "") + details.tags[i];
   }
-  constexpr int bodyFont = LIBRON_12_FONT_ID;
+  const int bodyFont = systemFontIdForPointSize(12);
   const int lineH = renderer.text.getLineHeight(bodyFont);
   const int bottom = buttonsTop - GAP;
   // Wrap everything once, then show the page from detailLine.
@@ -482,7 +483,7 @@ void IfdbActivity::renderDownloaded(int y) {
   const int inner = renderer.getScreenWidth() - 2 * MARGIN;
   const int font = systemFontId();
   y = paragraph(font, MARGIN, y, inner, details.game.title + " is on the card.", renderer.getScreenHeight()) + GAP;
-  paragraph(LIBRON_10_FONT_ID, MARGIN, y, inner, storyPath, renderer.getScreenHeight());
+  paragraph(systemFontIdForPointSize(10), MARGIN, y, inner, storyPath, renderer.getScreenHeight());
   y += 40;
   button(MARGIN, y, inner, BUTTON_HEIGHT, "Play now", Action::Play, 0, true);
   y += BUTTON_HEIGHT + GAP;

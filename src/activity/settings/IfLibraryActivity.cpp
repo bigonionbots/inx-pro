@@ -123,7 +123,7 @@ void IfLibraryActivity::render() {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(10);
   // Find stories (IFDB) at the top.
   renderer.rectangle.fill(MARGIN, y, inner, BUTTON_HEIGHT, true, true);
   const char* find = "Find stories (IFDB)";

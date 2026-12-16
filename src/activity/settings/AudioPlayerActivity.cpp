@@ -611,8 +611,8 @@ void AudioPlayerActivity::renderNowPlaying(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int titleFont = LIBRON_18_FONT_ID;
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int titleFont = systemFontIdForPointSize(18);
+  const int smallFont = systemFontIdForPointSize(10);
 
   if (!v.open) {
     renderer.text.render(font, MARGIN, y, "Nothing playing.");
@@ -781,9 +781,9 @@ void AudioPlayerActivity::renderNowPlayingPortrait(int y) {
   const int height = renderer.getScreenHeight();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int titleFont = LIBRON_18_FONT_ID;
-  constexpr int chapterFont = LIBRON_14_FONT_ID;
-  constexpr int smallFont = LIBRON_12_FONT_ID;
+  const int titleFont = systemFontIdForPointSize(18);
+  const int chapterFont = systemFontIdForPointSize(14);
+  const int smallFont = systemFontIdForPointSize(12);
   const int titleLine = renderer.text.getLineHeight(titleFont);
   const int chapterLine = renderer.text.getLineHeight(chapterFont);
   const int smallLine = renderer.text.getLineHeight(smallFont);
@@ -890,8 +890,9 @@ void AudioPlayerActivity::renderNowPlayingPortrait(int y) {
   const int barsTop = height - MARGIN - controlsH - transportH - barsH;
   y = std::max(y, barsTop);
   if (!status.empty()) {
-    renderer.text.render(LIBRON_10_FONT_ID, MARGIN, y - renderer.text.getLineHeight(LIBRON_10_FONT_ID) - 4,
-                         renderer.text.truncate(LIBRON_10_FONT_ID, status.c_str(), inner).c_str());
+    renderer.text.render(systemFontIdForPointSize(10), MARGIN,
+                         y - renderer.text.getLineHeight(systemFontIdForPointSize(10)) - 4,
+                         renderer.text.truncate(systemFontIdForPointSize(10), status.c_str(), inner).c_str());
   }
   const auto bar = [&](const uint32_t at, const uint32_t total, const int thickness) {
     renderer.rectangle.fill(MARGIN, y, inner, thickness, static_cast<int>(GfxRenderer::FillTone::Gray), true);
@@ -926,7 +927,7 @@ void AudioPlayerActivity::renderNowPlayingPortrait(int y) {
   const int controlsCy = height - MARGIN - controlsH / 2;
   const int controlSlot = inner / 5;
   const auto controlX = [&](const int i) { return MARGIN + controlSlot * i + controlSlot / 2; };
-  constexpr int controlFont = LIBRON_16_FONT_ID;
+  const int controlFont = systemFontIdForPointSize(16);
   const auto textControl = [&](const int i, const std::string& label, const Action action) {
     const int w = renderer.text.getWidth(controlFont, label.c_str(), EpdFontFamily::BOLD);
     renderer.text.render(controlFont, controlX(i) - w / 2, controlsCy - renderer.text.getLineHeight(controlFont) / 2,
@@ -963,7 +964,8 @@ void AudioPlayerActivity::renderSpeed(int y) {
            std::fabs(SPEEDS[i] - v.speed) < 0.001f);
   }
   y += ((count + columns - 1) / columns) * (BUTTON_HEIGHT + GAP) + GAP;
-  renderer.text.render(LIBRON_10_FONT_ID, MARGIN, y, "The voice keeps its pitch. Each book remembers its own speed.");
+  renderer.text.render(systemFontIdForPointSize(10), MARGIN, y,
+                       "The voice keeps its pitch. Each book remembers its own speed.");
 }
 
 void AudioPlayerActivity::renderSleep(int y) {
@@ -1001,9 +1003,9 @@ void AudioPlayerActivity::renderLocked() {
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
   const int inner = width - 2 * MARGIN;
-  constexpr int titleFont = LIBRON_18_FONT_ID;
-  constexpr int textFont = LIBRON_14_FONT_ID;
-  constexpr int smallFont = LIBRON_12_FONT_ID;
+  const int titleFont = systemFontIdForPointSize(18);
+  const int textFont = systemFontIdForPointSize(14);
+  const int smallFont = systemFontIdForPointSize(12);
   targets.clear();
   renderer.clearScreen();
   const auto centred = [&](const int f, int y, const std::string& text, const EpdFontFamily::Style style) {
@@ -1046,7 +1048,7 @@ void AudioPlayerActivity::renderBookmarks(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_12_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(12);
   const std::string add = "Add bookmark at " + formatTime(v.bookPositionMs);
   button(MARGIN, y, inner, BUTTON_HEIGHT, add.c_str(), Action::AddBookmark, 0, true);
   y += BUTTON_HEIGHT + 2 * GAP;
@@ -1116,7 +1118,7 @@ void AudioPlayerActivity::renderChapters(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(10);
   const AudioPlayer::View v = AudioPlayer::view();
   const int pagerTop = renderer.getScreenHeight() - BUTTON_HEIGHT - 2 * GAP;
   const int rows = listRows();
@@ -1174,7 +1176,7 @@ void AudioPlayerActivity::renderBooks(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(10);
   const int top = y;
 
   // Audiobookshelf, its download queue (with how many books are in it), and listening stats.
@@ -1282,7 +1284,7 @@ void AudioPlayerActivity::renderOutput(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(10);
 
   if (v.output == UsbAudioSink::USB_HEADPHONES) {
     y = paragraph(font, MARGIN, y, inner, "USB headphones") + GAP;

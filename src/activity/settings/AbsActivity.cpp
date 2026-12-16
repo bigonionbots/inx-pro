@@ -901,7 +901,7 @@ void AbsActivity::render() {
   // Where the shown data stands: from the card while offline, or being refreshed.
   const bool browsing = view == View::Home || view == View::List || view == View::Authors || view == View::More;
   if (!busy && browsing && (offline || refreshing)) {
-    constexpr int noteFont = LIBRON_10_FONT_ID;
+    const int noteFont = systemFontIdForPointSize(10);
     renderer.text.render(noteFont, MARGIN, top - 8, offline ? "Offline: showing the saved library." : "Updating...");
     top += renderer.text.getLineHeight(noteFont);
   }
@@ -918,7 +918,7 @@ void AbsActivity::render() {
     xSemaphoreGive(dataLock);
     if (!shownError.empty()) {
       // Word-wrapped: connection errors explain what to change, which takes more than a line.
-      constexpr int smallFont = LIBRON_10_FONT_ID;
+      const int smallFont = systemFontIdForPointSize(10);
       const int maxWidth = width - 2 * MARGIN;
       std::string line;
       size_t at = 0;
@@ -989,7 +989,7 @@ void AbsActivity::renderSignIn(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int labelFont = LIBRON_8_FONT_ID;
+  const int labelFont = systemFontIdForPointSize(8);
   struct Field {
     const char* label;
     std::string value;
@@ -1012,7 +1012,7 @@ void AbsActivity::renderSignIn(int y) {
     y += BUTTON_HEIGHT + GAP;
   }
   // Word-wrapped note on the kept password.
-  constexpr int noteFont = LIBRON_10_FONT_ID;
+  const int noteFont = systemFontIdForPointSize(10);
   const std::string note =
       "The password is kept on the SD card (masked, not encrypted), so the reader can sign in again by itself "
       "if the server ends the session. Sign out to remove it.";
@@ -1039,7 +1039,7 @@ void AbsActivity::renderMore(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(10);
   if (!refreshError.empty() && !refreshing) {
     const std::string note = "Not updated: " + refreshError;
     renderer.text.render(smallFont, MARGIN, y, renderer.text.truncate(smallFont, note.c_str(), inner).c_str());
@@ -1088,7 +1088,7 @@ void AbsActivity::renderList(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(10);
   if (listBooks.empty()) {
     const char* message = !index.empty() ? "No books."
                           : refreshing   ? "Loading the library..."
@@ -1134,7 +1134,7 @@ void AbsActivity::renderAuthors(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(10);
   const auto& authors = index.authors();
   if (authors.empty()) {
     renderer.text.render(font, MARGIN, y, refreshing ? "Loading the library..." : "No authors.");
@@ -1174,8 +1174,8 @@ void AbsActivity::renderHome(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int labelFont = LIBRON_10_FONT_ID;
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int labelFont = systemFontIdForPointSize(10);
+  const int smallFont = systemFontIdForPointSize(10);
   const int buttonsY = renderer.getScreenHeight() - BUTTON_HEIGHT - 2 * GAP;
 
   if (shelves.empty()) {
@@ -1236,8 +1236,8 @@ void AbsActivity::renderDetail(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int titleFont = LIBRON_18_FONT_ID;
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int titleFont = systemFontIdForPointSize(18);
+  const int smallFont = systemFontIdForPointSize(10);
 
   // The cover on the left, the details beside it; the buttons go under whichever is taller.
   const int coverTop = y;
@@ -1315,8 +1315,8 @@ void AbsActivity::renderShow(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int titleFont = LIBRON_18_FONT_ID;
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int titleFont = systemFontIdForPointSize(18);
+  const int smallFont = systemFontIdForPointSize(10);
 
   // The podcast: cover, title, author, how many episodes.
   const int headTop = y;
@@ -1380,7 +1380,7 @@ void AbsActivity::renderDownload(int y) {
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
-  constexpr int smallFont = LIBRON_10_FONT_ID;
+  const int smallFont = systemFontIdForPointSize(10);
 
   const bool charging = AbsQueue::charging();
   const bool autoResume = SETTINGS.autoResumeDownloadsOnCharge;
