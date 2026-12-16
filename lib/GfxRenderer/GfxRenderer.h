@@ -9,6 +9,7 @@
 #include <HalDisplay.h>
 
 #include <functional>
+#include <list>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -76,7 +77,11 @@ class GfxRenderer {
     StreamingFontSlot(const EpdFontData* fontData, std::unique_ptr<ExternalFont> fontStream)
         : data(fontData), stream(std::move(fontStream)) {}
   };
-  std::vector<FontSlot> fontSlots;
+  // A list, not a vector: findFontFamily() hands out pointers into it, and a font can be added
+  // while text is being drawn (a fallback for a missing glyph, a style or font loaded on demand,
+  // e.g. after KOReader sync unloaded the SD fonts). A vector moved every slot when it grew, and the
+  // drawing code went on through the freed copy (heap corruption, a panic in the glyph rasterizer).
+  std::list<FontSlot> fontSlots;
   std::vector<StreamingFontSlot> streamingFontSlots;
 
   friend class BitmapRender;
