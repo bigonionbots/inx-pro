@@ -725,6 +725,7 @@ constexpr const char* LOCAL_COVERS = "/.system/cache/audio-covers";
 constexpr const char* SPEED_FILE = "/.system/audio_speed.json";
 
 float bookSpeed = 1.0f;     // the open book's
+bool openPaused = false;    // the book being opened waits paused (open(..., true)); startBook() reads it
 bool speedPending = false;  // changed while paused: the stream restarts on resume
 
 // The sleep timer.
@@ -1389,7 +1390,7 @@ bool startBook(const Progress* start = nullptr) {
   if (saved.track < 0 || saved.track >= static_cast<int>(tracks.size())) saved = {};
   if (!openTrack(saved.track)) return false;
   isOpen = true;
-  paused = false;
+  paused = openPaused;
   finished = false;
   positionMs = saved.ms;
   syncDirty = saved.dirty;
@@ -1399,7 +1400,13 @@ bool startBook(const Progress* start = nullptr) {
   lastModuleTryMs = 0;
   wakeModule();
   session = AudioOutput::sessionCounter();
-  if (AudioOutput::ready()) startStream(saved.ms);
+  if (paused) {
+    // Opened paused: no stream until play, which starts one here (as after a Wi-Fi pause).
+    pausedAtMs = millis();
+    wifiParked = true;
+  } else if (AudioOutput::ready()) {
+    startStream(saved.ms);
+  }
   requestFetch();  // and the bookmarks
   ++marksVersion;
   AudioModule::logf("Player: %s%s, track %d/%d at %lu s", book.title.c_str(), remote ? " (streaming)" : "", track + 1,
@@ -1440,7 +1447,7 @@ std::vector<Book> listBooks() {
 
 std::vector<RecentAudiobook> recentAudiobooks() { return loadRecent(); }
 
-bool openRecent(const RecentAudiobook& recent) {
+bool openRecent(const RecentAudiobook& recent, const bool startPaused) {
   if (recent.path.empty()) return false;
   {
     SdIoMutex::Lock lock;
@@ -1450,7 +1457,7 @@ bool openRecent(const RecentAudiobook& recent) {
   b.path = recent.path;
   b.title = recent.title;
   b.folder = recent.folder;
-  return open(b);
+  return open(b, startPaused);
 }
 
 std::string coverFor(const Book& b) {
@@ -1465,7 +1472,11 @@ std::string coverFor(const Book& b) {
   return "";
 }
 
-bool open(const Book& next) {
+bool open(const Book& next, const bool startPaused) {
+  struct PausedFlag {
+    explicit PausedFlag(const bool on) { openPaused = on; }
+    ~PausedFlag() { openPaused = false; }
+  } pausedFlag(startPaused);
   stop();
   wifiParked = false;
   message.clear();

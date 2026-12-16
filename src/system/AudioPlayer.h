@@ -115,13 +115,16 @@ std::vector<RecentAudiobook> recentAudiobooks();
  * Plays a recent book from the card (its file or folder, if still there) at its saved position.
  * False if it is not on the card: stream it through Audiobookshelf instead (itemId). Main loop.
  */
-bool openRecent(const RecentAudiobook& recent);
+bool openRecent(const RecentAudiobook& recent, bool startPaused = false);
 /** A book's cover image if one is already on the card (no audio file is opened), else "". */
 std::string coverFor(const Book& book);
 /** Streams an Audiobookshelf item over Wi-Fi from its saved (and synced) position. */
 bool openRemote(const Abs::ItemDetail& item);
-/** Opens a book at its saved position and starts playing. Turns the module link and power on. */
-bool open(const Book& book);
+/**
+ * Opens a book at its saved position and starts playing (or, `startPaused`, waits paused there:
+ * play starts the stream). Turns the module link and power on.
+ */
+bool open(const Book& book, bool startPaused = false);
 void stop();
 
 /**

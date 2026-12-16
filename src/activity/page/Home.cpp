@@ -47,8 +47,8 @@ extern void onGoToListeningStatsFromHome();
 
 namespace {
 /** A recently listened audiobook: from the card in the player; one only streamed, from Audiobookshelf. */
-void openListened(const AudioPlayer::RecentAudiobook& recent) {
-  if (!recent.path.empty() && AudioPlayer::openRecent(recent)) {
+void openListened(const AudioPlayer::RecentAudiobook& recent, const bool startPaused = false) {
+  if (!recent.path.empty() && AudioPlayer::openRecent(recent, startPaused)) {
     onGoToAudiobooks();
     return;
   }
@@ -412,7 +412,7 @@ bool Home::handleTap() {
   if (favoriteHit.type == HomeWidgetLayout::HitType::NowPlayingOpen) {
     if (!AudioPlayer::view().open) {
       const std::vector<AudioPlayer::RecentAudiobook> recent = AudioPlayer::recentAudiobooks();
-      if (!recent.empty()) openListened(recent.front());
+      if (!recent.empty()) openListened(recent.front(), true);  // the card opens the player; its button plays
       return true;
     }
     onGoToAudiobooks();
