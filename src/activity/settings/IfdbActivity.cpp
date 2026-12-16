@@ -15,6 +15,7 @@
 #include "abs/AbsWorker.h"
 #include "activity/page/SubPage.h"
 #include "activity/util/KeyboardEntryActivity.h"
+#include "games/interactive/IfTitles.h"
 #include "system/Fonts.h"
 #include "system/MappedInputManager.h"
 
@@ -179,6 +180,9 @@ void IfdbActivity::loop() {
     } else if (jobNext == View::Downloaded) {
       storyPath = jobStory;
       view = View::Downloaded;
+      // The Stories list shows the game's name, not its file's.
+      if (!storyPath.empty())
+        IfTitles::record(storyPath.substr(storyPath.find_last_of('/') + 1), details.game.title, details.game.author);
     }
     updateRequired = true;
   }

@@ -7,7 +7,9 @@
 
 #if INX_HAS_IF
 
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -19,6 +21,7 @@ class IfLibraryActivity final : public Activity {
       : Activity("Stories", renderer, mappedInput), onClose(std::move(onClose)) {}
 
   void onEnter() override;
+  void onExit() override;
   void loop() override;
 
   /** The folder the stories are kept in, and the story files it lists (Z-machine). */
@@ -28,7 +31,14 @@ class IfLibraryActivity final : public Activity {
  private:
   struct Story {
     std::string file;   ///< name in FOLDER
-    std::string title;  ///< from the file name, for now
+    std::string title;  ///< the game's name (IfTitles), else from the file name
+    std::string author;  ///< "" when unknown
+  };
+  /** What a background lookup found for a file: its title, or "" when IFDB does not know it. */
+  struct Found {
+    std::string file;
+    std::string title;
+    std::string author;
   };
   struct Target {
     int x, y, w, h;
@@ -41,6 +51,13 @@ class IfLibraryActivity final : public Activity {
   int first = 0;
   int rows = 1;
   bool updateRequired = true;
+
+  // Titles not yet known are looked up on a worker (the file, then IFDB); taken in loop().
+  std::shared_ptr<std::atomic<bool>> lookupDone;
+  std::shared_ptr<std::vector<Found>> lookupFound;
+  bool lookingUp = false;
+  void startLookup(const std::vector<std::string>& files);
+  void takeLookup();
 
   void scan();
   void render();

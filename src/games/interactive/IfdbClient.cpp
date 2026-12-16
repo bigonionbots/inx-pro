@@ -149,6 +149,29 @@ bool search(const std::string& query, const Sort sort, const bool shortOnly, con
   return true;
 }
 
+bool lookup(const std::string& ifid, Game& game, std::string& error) {
+  game = Game{};
+  error.clear();
+  std::string body;
+  if (!HttpDownloader::fetchUrl(std::string(BASE) + "/viewgame?json&ifid=" + urlEncode(ifid), body, "", "")) {
+    error = "Could not reach ifdb.org";
+    return false;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, body) != DeserializationError::Ok) {
+    error = "Unexpected reply from ifdb.org";
+    return false;
+  }
+  if (doc["errorCode"].is<const char*>()) {
+    if (std::strcmp(doc["errorCode"] | "", "notFound") != 0) error = doc["errorMessage"] | "ifdb.org error";
+    return false;
+  }
+  JsonObjectConst bib = doc["bibliographic"];
+  game.title = bib["title"] | "";
+  game.author = bib["author"] | "";
+  return !game.title.empty();
+}
+
 bool details(const std::string& tuid, Details& out, std::string& error) {
   out = Details{};
   JsonDocument doc;

@@ -59,6 +59,11 @@ bool details(const std::string& tuid, Details& out, std::string& error);
  * dropped). `storyPath` is the story's path on the card. Holds the SD lock while it writes.
  */
 bool fetch(const Download& download, std::string& storyPath, std::string& error);
+/**
+ * The game an IFID names (see IfTitles). True with `game` filled; false with `error` empty when
+ * IFDB does not know it, with `error` set when it could not be asked.
+ */
+bool lookup(const std::string& ifid, Game& game, std::string& error);
 
 }  // namespace Ifdb
 
