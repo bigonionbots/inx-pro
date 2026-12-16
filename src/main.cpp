@@ -625,6 +625,7 @@ void enterDeepSleep() {
   stopBluetooth();
 #endif
 #if INX_HAS_AUDIO_MODULE
+  Abs::prepareForSleep();
   AudioPlayer::shutdown();
   AbsQueue::shutdown();
   AudioModule::shutdown();

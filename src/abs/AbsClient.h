@@ -132,6 +132,12 @@ std::string username();
 bool signIn(const std::string& server, const std::string& user, const std::string& password, std::string& error);
 /** Forgets the tokens (and tells the server). */
 void signOut();
+/**
+ * Before deep sleep (main loop): waits a few seconds for a request under way, which may be the
+ * refresh that rotates the token, then saves what changed. A rotated token lost to sleep left the
+ * reader signed out (the server refuses the old one once its grace period is over).
+ */
+void prepareForSleep();
 
 bool libraries(std::vector<Library>& out, std::string& error);
 /** One page of a book library, sorted by title. */

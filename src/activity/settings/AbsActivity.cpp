@@ -1009,7 +1009,30 @@ void AbsActivity::renderSignIn(int y) {
   y += BUTTON_HEIGHT + GAP;
   if (!AbsWifi::hasSavedNetworks()) {
     button(MARGIN, y, inner, BUTTON_HEIGHT, "Set up Wi-Fi", Action::WifiSettings);
+    y += BUTTON_HEIGHT + GAP;
   }
+  // Word-wrapped note on the kept password.
+  constexpr int noteFont = LIBRON_10_FONT_ID;
+  const std::string note =
+      "The password is kept on the SD card (masked, not encrypted), so the reader can sign in again by itself "
+      "if the server ends the session. Sign out to remove it.";
+  y += GAP;
+  std::string line;
+  for (size_t at = 0; at <= note.size();) {
+    const size_t space = note.find(' ', at);
+    const std::string word = note.substr(at, space == std::string::npos ? std::string::npos : space - at);
+    const std::string candidate = line.empty() ? word : line + " " + word;
+    if (!line.empty() && renderer.text.getWidth(noteFont, candidate.c_str()) > inner) {
+      renderer.text.render(noteFont, MARGIN, y, line.c_str());
+      y += renderer.text.getLineHeight(noteFont);
+      line = word;
+    } else {
+      line = candidate;
+    }
+    if (space == std::string::npos) break;
+    at = space + 1;
+  }
+  if (!line.empty()) renderer.text.render(noteFont, MARGIN, y, line.c_str());
 }
 
 void AbsActivity::renderMore(int y) {

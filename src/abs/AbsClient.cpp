@@ -22,7 +22,11 @@
 #include <mbedtls/platform.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cstdarg>
 #include <cstdio>
+#include <ctime>
+#include <deque>
 #include <string_view>
 #include <utility>
 
@@ -43,7 +47,104 @@ std::string server;
 std::string user;
 std::string accessToken;
 std::string refreshToken;
+/**
+ * The password, kept so the reader can sign in again by itself when the server refuses the
+ * refresh token (a rotation lost to a restart or sleep, or the token expired). Saved to the card
+ * XOR-masked like the Wi-Fi passwords (NetworkCredential): not readable at a glance, not encryption.
+ */
+std::string password;
 bool dirty = false;
+
+std::atomic<int> inFlight{0};  // requests under way (prepareForSleep waits for them)
+
+/**
+ * Sign-in history, kept on the card (AUTH_LOG) so it is there even when no serial log was read:
+ * loads, saves, refreshes with the server's answer, re-sign-ins. Any task adds; the main loop
+ * (service()) writes. Never tokens or the password.
+ */
+constexpr const char* AUTH_LOG = "/.system/abs-auth.log";
+constexpr size_t AUTH_LOG_MAX = 16 * 1024;
+SemaphoreHandle_t eventsLock = nullptr;
+std::deque<std::string> authEvents;
+
+void authEvent(const char* format, ...) {
+  char text[160];
+  va_list args;
+  va_start(args, format);
+  vsnprintf(text, sizeof(text), format, args);
+  va_end(args);
+  INX_SERIAL.printf("[ABS] auth: %s\n", text);
+  char stamp[40];
+  const time_t now = time(nullptr);
+  if (now > 1600000000) {
+    struct tm local;
+    localtime_r(&now, &local);
+    strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &local);
+  } else {
+    snprintf(stamp, sizeof(stamp), "boot+%lus", static_cast<unsigned long>(millis() / 1000));
+  }
+  if (!eventsLock) return;
+  xSemaphoreTake(eventsLock, portMAX_DELAY);
+  authEvents.push_back(std::string(stamp) + " " + text);
+  while (authEvents.size() > 32) authEvents.pop_front();
+  xSemaphoreGive(eventsLock);
+}
+
+/** Main loop: appends the queued events to AUTH_LOG (the previous one kept as .old when full). */
+void flushAuthEvents() {
+  if (!eventsLock) return;
+  std::deque<std::string> events;
+  xSemaphoreTake(eventsLock, portMAX_DELAY);
+  events.swap(authEvents);
+  xSemaphoreGive(eventsLock);
+  if (events.empty()) return;
+  SdIoMutex::Lock sdLock;
+  SdMan.mkdir("/.system");
+  {
+    FsFile existing = SdMan.open(AUTH_LOG, O_RDONLY);
+    const size_t size = existing ? existing.size() : 0;
+    if (existing) existing.close();
+    if (size > AUTH_LOG_MAX) {
+      const std::string old = std::string(AUTH_LOG) + ".old";
+      SdMan.remove(old.c_str());
+      SdMan.rename(AUTH_LOG, old.c_str());
+    }
+  }
+  FsFile file = SdMan.open(AUTH_LOG, O_WRONLY | O_CREAT | O_APPEND);
+  if (!file) return;
+  for (const std::string& line : events) {
+    file.write(line.data(), line.size());
+    file.write("\n", 1);
+  }
+  file.close();
+}
+
+constexpr uint8_t PASSWORD_MASK[] = {0x41, 0x62, 0x73, 0x49, 0x6E, 0x78, 0x50, 0x72, 0x6F, 0x4B};
+
+std::string maskPassword(const std::string& plain) {
+  static const char* hex = "0123456789abcdef";
+  std::string out;
+  for (size_t i = 0; i < plain.size(); ++i) {
+    const uint8_t b = static_cast<uint8_t>(plain[i]) ^ PASSWORD_MASK[i % sizeof(PASSWORD_MASK)];
+    out.push_back(hex[b >> 4]);
+    out.push_back(hex[b & 15]);
+  }
+  return out;
+}
+
+std::string unmaskPassword(const std::string& masked) {
+  const auto nibble = [](const char c) -> int {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+  };
+  std::string out;
+  for (size_t i = 0; i + 1 < masked.size(); i += 2) {
+    const int hi = nibble(masked[i]);
+    const int lo = nibble(masked[i + 1]);
+    if (hi < 0 || lo < 0) return "";
+    out.push_back(static_cast<char>((hi << 4 | lo) ^ PASSWORD_MASK[(i / 2) % sizeof(PASSWORD_MASK)]));
+  }
+  return out;
+}
 
 TaskHandle_t keepTask = nullptr;                // the task whose connection stays open
 esp_http_client_handle_t keptClient = nullptr;  // its client (that task only)
@@ -133,6 +234,10 @@ std::string connectError(const esp_err_t err, const esp_err_t tlsErr, const int 
 
 bool perform(const esp_http_client_method_t method, const std::string& url, const Headers& headers,
              const std::string& body, Response& response, std::string& error) {
+  struct Counted {
+    Counted() { ++inFlight; }
+    ~Counted() { --inFlight; }
+  } counted;
   // The task that keeps its connection (KeepConnection) reuses one client; a request on a
   // connection the server or a Wi-Fi drop closed meanwhile fails, and goes again on a new one.
   const bool keep = keepTask && xTaskGetCurrentTaskHandle() == keepTask;
@@ -270,19 +375,29 @@ std::string normalizeServer(std::string value) {
 void loadSettings() {
   SdIoMutex::Lock sdLock;
   FsFile file = SdMan.open(SETTINGS_FILE, O_RDONLY);
-  if (!file) return;
+  if (!file) {
+    authEvent("no settings file: not signed in");
+    return;
+  }
   std::string text;
   char chunk[256];
   int got;
   while ((got = file.read(chunk, sizeof(chunk))) > 0) text.append(chunk, got);
   file.close();
   JsonDocument doc;
-  if (deserializeJson(doc, text) != DeserializationError::Ok) return;
+  if (deserializeJson(doc, text) != DeserializationError::Ok) {
+    authEvent("settings file unreadable (%u bytes)", static_cast<unsigned>(text.size()));
+    return;
+  }
   Guard guard(lock);
   server = doc["server"] | "";
   user = doc["username"] | "";
   refreshToken = doc["refreshToken"] | "";
   accessToken = doc["accessToken"] | "";
+  password = unmaskPassword(doc["passwordMasked"] | "");
+  // Whether there are tokens, never the tokens.
+  authEvent("loaded: refresh token %s, access token %s, password %s", refreshToken.empty() ? "none" : "yes",
+            accessToken.empty() ? "none" : "yes", password.empty() ? "none" : "kept");
 }
 
 void saveSettings() {
@@ -293,6 +408,7 @@ void saveSettings() {
     doc["username"] = user;
     doc["refreshToken"] = refreshToken;
     doc["accessToken"] = accessToken;
+    if (!password.empty()) doc["passwordMasked"] = maskPassword(password);
     dirty = false;
   }
   std::string text;
@@ -300,9 +416,14 @@ void saveSettings() {
   SdIoMutex::Lock sdLock;
   SdMan.mkdir("/.system");
   FsFile file = SdMan.open(SETTINGS_FILE, O_WRONLY | O_CREAT | O_TRUNC);
-  if (!file) return;
-  file.write(text.data(), text.size());
+  if (!file) {
+    authEvent("could not save the settings file");
+    return;
+  }
+  const size_t wrote = file.write(text.data(), text.size());
   file.close();
+  authEvent("saved (%s): refresh token %s", wrote == text.size() ? "ok" : "short write",
+            doc["refreshToken"].as<std::string>().empty() ? "none" : "yes");
 }
 
 }  // namespace
@@ -340,6 +461,7 @@ void begin() {
   if (!tlsInPsram) tlsInPsram = mbedtls_platform_set_calloc_free(tlsCalloc, tlsFree) == 0;
   if (!lock) lock = xSemaphoreCreateMutex();
   if (!refreshLock) refreshLock = xSemaphoreCreateMutex();
+  if (!eventsLock) eventsLock = xSemaphoreCreateMutex();
   loadSettings();
 }
 
@@ -350,6 +472,15 @@ void service() {
     save = dirty;
   }
   if (save) saveSettings();
+  flushAuthEvents();
+}
+
+void prepareForSleep() {
+  // A request under way may be the refresh that rotates the token: let it finish, then save.
+  const uint32_t start = millis();
+  while (inFlight.load() > 0 && millis() - start < 4000) vTaskDelay(pdMS_TO_TICKS(50));
+  if (inFlight.load() > 0) authEvent("going to sleep with a request still under way");
+  service();
 }
 
 bool configured() {
@@ -372,20 +503,19 @@ std::string username() {
   return user;
 }
 
-bool signIn(const std::string& serverInput, const std::string& userInput, const std::string& password,
-            std::string& error) {
-  const std::string base = normalizeServer(serverInput);
-  if (base.empty() || userInput.empty()) {
-    error = "Server and username are required";
-    return false;
-  }
+namespace {
+/** POST /login; `status` is the server's answer (0 when it did not answer). */
+bool login(const std::string& base, const std::string& userName, const std::string& secret, int& status,
+           std::string& error) {
+  status = 0;
   JsonDocument request;
-  request["username"] = userInput;
-  request["password"] = password;
+  request["username"] = userName;
+  request["password"] = secret;
   std::string body;
   serializeJson(request, body);
   Response response;
   if (!perform(HTTP_METHOD_POST, base + "/login", {{"x-return-tokens", "true"}}, body, response, error)) return false;
+  status = response.status;
   if (response.status == 401) {
     error = "Wrong username or password";
     return false;
@@ -394,12 +524,31 @@ bool signIn(const std::string& serverInput, const std::string& userInput, const 
     error = "Server returned HTTP " + std::to_string(response.status);
     return false;
   }
+  return takeTokens(response.body, error);
+}
+}  // namespace
+
+bool signIn(const std::string& serverInput, const std::string& userInput, const std::string& secret,
+            std::string& error) {
+  const std::string base = normalizeServer(serverInput);
+  if (base.empty() || userInput.empty()) {
+    error = "Server and username are required";
+    return false;
+  }
+  int status = 0;
+  if (!login(base, userInput, secret, status, error)) {
+    authEvent("sign-in failed: %s", error.c_str());
+    return false;
+  }
   {
     Guard guard(lock);
     server = base;
     user = userInput;
+    password = secret;
+    dirty = true;
   }
-  return takeTokens(response.body, error);
+  authEvent("signed in");
+  return true;
 }
 
 void signOut() {
@@ -416,7 +565,9 @@ void signOut() {
   Guard guard(lock);
   accessToken.clear();
   refreshToken.clear();
+  password.clear();
   dirty = true;
+  authEvent("signed out (by the user)");
 }
 
 std::string url(const std::string& path) {
@@ -436,24 +587,56 @@ bool refreshAccess() {
   Guard serial(refreshLock);
   if (authorization() != before) return true;
   std::string refresh;
+  std::string base;
+  std::string userName;
+  std::string secret;
   {
     Guard guard(lock);
     refresh = refreshToken;
+    base = server;
+    userName = user;
+    secret = password;
   }
-  if (refresh.empty()) return false;
-  Response response;
   std::string error;
-  if (!perform(HTTP_METHOD_POST, url("/auth/refresh"), {{"x-refresh-token", refresh}}, "", response, error)) {
-    return false;
+  if (!refresh.empty()) {
+    Response response;
+    if (!perform(HTTP_METHOD_POST, base + "/auth/refresh", {{"x-refresh-token", refresh}}, "", response, error)) {
+      authEvent("refresh not sent: %s", error.c_str());
+      return false;  // no answer: the tokens may still be good
+    }
+    if (response.status >= 200 && response.status < 300) {
+      if (takeTokens(response.body, error)) {
+        authEvent("refreshed");
+        return true;
+      }
+      authEvent("refresh reply without a token");
+    } else {
+      // The server's reason ("Invalid refresh token", "Refresh token expired", ...).
+      authEvent("refresh refused: HTTP %d %.80s", response.status, response.body.c_str());
+      if (response.status != 401) return false;  // trouble at the server, not the token
+    }
   }
-  if (response.status == 401) {
+  // The refresh token is gone or refused: sign in again with the kept password, when there is one.
+  if (!secret.empty() && !base.empty() && !userName.empty()) {
+    int status = 0;
+    if (login(base, userName, secret, status, error)) {
+      authEvent("signed in again with the kept password");
+      return true;
+    }
+    if (status == 0) {
+      authEvent("signing in again failed: %s", error.c_str());
+      return false;  // no answer: try again later
+    }
+    authEvent("the kept password was refused: %s", error.c_str());
     Guard guard(lock);
-    accessToken.clear();
-    refreshToken.clear();
-    dirty = true;
-    return false;
+    password.clear();
   }
-  return response.status >= 200 && response.status < 300 && takeTokens(response.body, error);
+  Guard guard(lock);
+  accessToken.clear();
+  refreshToken.clear();
+  dirty = true;
+  authEvent("signed out: the server refused the sign-in");
+  return false;
 }
 
 bool libraries(std::vector<Library>& out, std::string& error) {
