@@ -9,6 +9,8 @@
 
 #include <string>
 
+#include "games/interactive/IfScreen.h"
+
 /**
  * RemGlk describes the game's screen as JSON updates (windows, styled text, the status line, what
  * input it wants) and reads the player's input as JSON events; the reader draws the one and sends
@@ -25,7 +27,12 @@ namespace IfEngine {
  * Starts `storyPath` (on the card, e.g. "/games/if/advent.z5") with a status line `columns`
  * characters wide. Saves go to /games/if/saves. False if it could not start.
  */
-bool start(const std::string& storyPath, int columns, int rows);
+bool start(const std::string& storyPath, const std::string& title, int columns, int rows);
+/** The story the engine runs ("" before start()), and what it shows: kept here, so leaving the story
+ *  screen (and coming back to it) keeps the game as it was. */
+const std::string& story();
+const std::string& storyTitle();
+IfScreen& screen();
 bool running();
 /** The story ended or failed (the engine no longer answers). */
 bool ended();
@@ -39,6 +46,10 @@ bool isEngineTask();
 [[noreturn]] void restartIntoStories();
 /** At boot: true once after restartIntoStories() (the boot screen opens Stories). */
 bool takeReturnToStories();
+/** Restarts the reader and opens `storyPath` (switching stories frees the running one's engine). */
+[[noreturn]] void restartIntoStory(const std::string& storyPath, const std::string& title);
+/** At boot: the story restartIntoStory() asked for, once. */
+bool takeStoryToOpen(std::string& storyPath, std::string& title);
 
 /** The next complete update from the engine, if one has come (any task). */
 bool takeUpdate(std::string& json);

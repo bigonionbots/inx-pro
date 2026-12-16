@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "activity/Activity.h"
+#include "games/interactive/IfEngine.h"
 #include "games/interactive/IfScreen.h"
 
 /**
@@ -40,6 +41,8 @@ class IfPlayActivity final : public Activity {
   void onExit() override;
   void loop() override;
   bool preventAutoSleep() override { return phase == Phase::Leaving; }
+  /** No system swipes: a stray one (the panel reports phantom edge touches) left the story unsaved. */
+  bool allowGlobalGestures() override { return false; }
 
  private:
   enum class Action : uint8_t {
@@ -53,6 +56,8 @@ class IfPlayActivity final : public Activity {
     PageUp,
     PageDown,
     Leave,
+    ReturnToOpen,  ///< another story is open: back to it
+    SwitchStory,   ///< another story is open: save it, then restart into this one
   };
   enum class Phase : uint8_t {
     Starting,   ///< engine started, waiting for its first prompt
@@ -74,7 +79,8 @@ class IfPlayActivity final : public Activity {
   const std::string storyPath;
   const std::string title;
   const std::function<void()> onClose;
-  IfScreen screen;
+  IfScreen& screen = IfEngine::screen();  ///< kept by the engine, so the game survives leaving this screen
+  bool otherOpen = false;                 ///< another story's engine runs (one per boot)
   Phase phase = Phase::Starting;
   bool engineStarted = false;
   std::string command;
@@ -93,8 +99,10 @@ class IfPlayActivity final : public Activity {
   bool keyboardForFile = false;
   unsigned long leaveStartedMs = 0;
 
-  std::string autosaveName() const;
+  /** The story's own save, by its file: "advent-autosave". */
+  static std::string autosaveName(const std::string& path);
   bool hasAutosave() const;
+  void finishLeaving();
   void handleUpdate();
   void sendCommand(const std::string& text);
   void openKeyboard(const std::string& prompt, const std::string& initial, bool forFile);

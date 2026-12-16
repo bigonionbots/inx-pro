@@ -53,6 +53,9 @@ std::string input;                       // events for the engine, read a charac
 SemaphoreHandle_t inputReady = nullptr;  // given when `input` gains text
 
 std::vector<std::string> args;  // the engine's argv (kept for its lifetime)
+std::string runningStory;       // the story start() began
+std::string runningTitle;
+IfScreen model;  // what the story shows, kept across the story screen being left and opened again
 
 }  // namespace
 
@@ -124,13 +127,15 @@ void taskMain(void*) {
 
 }  // namespace
 
-bool start(const std::string& storyPath, const int columns, const int rows) {
+bool start(const std::string& storyPath, const std::string& title, const int columns, const int rows) {
   if (task) return false;  // one story per boot
   if (!SdVfs::mount()) return false;
   lock = xSemaphoreCreateMutex();
   inputReady = xSemaphoreCreateBinary();
   if (!lock || !inputReady) return false;
   mkdir(SAVE_DIR, 0777);  // through SdVfs; fails harmlessly when it exists
+  runningStory = storyPath;
+  runningTitle = title;
   args = {"bocfel",
           "-fixmetrics",
           "yes",
@@ -150,8 +155,36 @@ bool start(const std::string& storyPath, const int columns, const int rows) {
 
 namespace {
 constexpr uint32_t RETURN_MAGIC = 0x1F5707E5;
+constexpr uint32_t OPEN_MAGIC = 0x0BE57047;
 RTC_NOINIT_ATTR uint32_t returnToStories;  // survives esp_restart(), not a power cut
+RTC_NOINIT_ATTR uint32_t openMagic;
+RTC_NOINIT_ATTR char openPath[160];
+RTC_NOINIT_ATTR char openTitle[96];
 }  // namespace
+
+const std::string& story() { return runningStory; }
+
+const std::string& storyTitle() { return runningTitle; }
+
+IfScreen& screen() { return model; }
+
+void restartIntoStory(const std::string& storyPath, const std::string& title) {
+  snprintf(openPath, sizeof(openPath), "%s", storyPath.c_str());
+  snprintf(openTitle, sizeof(openTitle), "%s", title.c_str());
+  openMagic = OPEN_MAGIC;
+  esp_restart();
+}
+
+bool takeStoryToOpen(std::string& storyPath, std::string& title) {
+  const bool set = openMagic == OPEN_MAGIC;
+  openMagic = 0;
+  if (!set) return false;
+  openPath[sizeof(openPath) - 1] = '\0';
+  openTitle[sizeof(openTitle) - 1] = '\0';
+  storyPath = openPath;
+  title = openTitle;
+  return !storyPath.empty();
+}
 
 void restartIntoStories() {
   returnToStories = RETURN_MAGIC;

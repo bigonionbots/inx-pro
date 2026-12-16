@@ -96,6 +96,12 @@ class Activity {
    */
   virtual bool allowGlobalPowerRefresh() { return true; }
 
+  /**
+   * Whether the system-wide swipe gestures (back, home) apply on this screen. A screen whose state
+   * must not be left without its own exit (an interactive story, which saves first) opts out.
+   */
+  virtual bool allowGlobalGestures() { return true; }
+
   /** Reader parent activities handle the configured short power-button action themselves. */
   virtual bool handlesReaderPowerButton() const { return false; }
 };

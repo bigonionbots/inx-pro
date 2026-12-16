@@ -27,6 +27,7 @@ extern void onGoToHome();
 #if INX_HAS_IF
 #include "games/interactive/IfEngine.h"
 extern void onGoToStories();
+extern void onPlayStory(const std::string& path, const std::string& title);
 #endif
 extern void openReaderFromCallback(const std::string& path, std::function<void()> returnToCaller);
 extern bool sdCardAvailable;
@@ -80,6 +81,12 @@ void BootActivity::loop() {
     // Back from a story (leaving one restarts the reader): to the Stories list.
     if (IfEngine::takeReturnToStories()) {
       onGoToStories();
+      return;
+    }
+    std::string storyPath;
+    std::string storyTitle;
+    if (IfEngine::takeStoryToOpen(storyPath, storyTitle)) {  // switching stories restarts into the next
+      onPlayStory(storyPath, storyTitle);
       return;
     }
 #endif

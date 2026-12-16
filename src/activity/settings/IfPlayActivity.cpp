@@ -19,14 +19,17 @@
 #include "system/MappedInputManager.h"
 #include "util/SdIoMutex.h"
 
+extern void onPlayStory(const std::string& path, const std::string& title);
+
 namespace {
 
 constexpr int MARGIN = 20;
 constexpr int GAP = 8;
 constexpr int BUTTON_HEIGHT = 64;
-constexpr int STORY_FONT = LIBRON_14_FONT_ID;
-constexpr int STATUS_FONT = LIBRON_12_FONT_ID;
-constexpr int SMALL_FONT = LIBRON_10_FONT_ID;
+// The chosen system font (Settings), at these sizes; Libron when it lacks one.
+int storyFont() { return systemFontIdForPointSize(14); }
+int statusFont() { return systemFontIdForPointSize(12); }
+int smallFont() { return systemFontIdForPointSize(10); }
 /** The status line's width in characters, as the story is told (the grid window). */
 constexpr int COLUMNS = 60;
 constexpr int ROWS = 40;
@@ -74,23 +77,36 @@ std::string commandWord(const std::string& word) {
 
 }  // namespace
 
-std::string IfPlayActivity::autosaveName() const {
+std::string IfPlayActivity::autosaveName(const std::string& path) {
   // The story's own save: its file name without the folder and extension, "-autosave".
-  std::string stem = storyPath.substr(storyPath.find_last_of('/') + 1);
+  std::string stem = path.substr(path.find_last_of('/') + 1);
   stem = stem.substr(0, stem.find_last_of('.'));
   return stem + "-autosave";
 }
 
 bool IfPlayActivity::hasAutosave() const {
   SdIoMutex::Lock lock;
-  return SdMan.exists(("/games/if/saves/" + autosaveName() + ".glksave").c_str());
+  return SdMan.exists(("/games/if/saves/" + autosaveName(storyPath) + ".glksave").c_str());
 }
 
 void IfPlayActivity::onEnter() {
   Activity::onEnter();
+  if (!IfEngine::story().empty()) {
+    if (IfEngine::story() == storyPath) {
+      // This story's engine still runs (the screen was left another way): carry on where it was.
+      engineStarted = true;
+      phase = Phase::Playing;
+      wrappedVersion = 0;
+      lines.clear();
+    } else {
+      otherOpen = true;  // one engine per boot: offer to go back to it, or to switch
+    }
+    updateRequired = true;
+    return;
+  }
   // The screen size goes on RemGlk's command line (-fixmetrics), so it reads no init event: one
   // sent anyway was read as the first input, of the wrong generation, and stopped the story.
-  engineStarted = IfEngine::start(storyPath, COLUMNS, ROWS);
+  engineStarted = IfEngine::start(storyPath, title, COLUMNS, ROWS);
   updateRequired = true;
 }
 
@@ -124,6 +140,11 @@ void IfPlayActivity::sendCommand(const std::string& text) {
   command.clear();
 }
 
+void IfPlayActivity::finishLeaving() {
+  if (otherOpen) IfEngine::restartIntoStory(storyPath, title);  // switching: into the one asked for
+  IfEngine::restartIntoStories();
+}
+
 void IfPlayActivity::leave() {
   // Save the story first when it waits for a command; otherwise (a key press, a prompt) just go.
   if (screen.waiting() == IfScreen::Input::Line && phase == Phase::Playing) {
@@ -133,13 +154,13 @@ void IfPlayActivity::leave() {
     updateRequired = true;
     return;
   }
-  IfEngine::restartIntoStories();
+  finishLeaving();
 }
 
 void IfPlayActivity::handleUpdate() {
   // The story's own save: restored when the story first asks for a command, written when leaving.
   if (screen.waiting() == IfScreen::Input::FilePrompt && (phase == Phase::Restoring || phase == Phase::Leaving)) {
-    IfEngine::send(screen.fileEvent(autosaveName()));
+    IfEngine::send(screen.fileEvent(autosaveName(IfEngine::story())));  // the running story's
     return;
   }
   if (screen.waiting() == IfScreen::Input::Line) {
@@ -153,7 +174,7 @@ void IfPlayActivity::handleUpdate() {
     } else if (phase == Phase::Restoring) {
       phase = Phase::Playing;
     } else if (phase == Phase::Leaving) {
-      IfEngine::restartIntoStories();  // saved (or the game declined): either way, go
+      finishLeaving();  // saved (or the game declined): either way, go
     }
   }
   // The game's own SAVE or RESTORE: a name on the keyboard.
@@ -197,9 +218,17 @@ void IfPlayActivity::loop() {
     }
   }
   // A save that never comes (a story without SAVE) must not keep the reader here.
-  if (phase == Phase::Leaving && millis() - leaveStartedMs > 8000) IfEngine::restartIntoStories();
+  if (phase == Phase::Leaving && millis() - leaveStartedMs > 8000) finishLeaving();
 
-  if (SubPage::closeInput(renderer, mappedInput, [this] { leave(); })) return;
+  if (SubPage::closeInput(renderer, mappedInput, [this] {
+        if (otherOpen && phase != Phase::Leaving) {
+          onClose();  // nothing of this story started
+        } else {
+          leave();
+        }
+      })) {
+    return;
+  }
   if (mappedInput.hasTouch()) {
     float nx = 0.0f;
     float ny = 0.0f;
@@ -228,6 +257,7 @@ void IfPlayActivity::loop() {
 
 void IfPlayActivity::run(const Action action, const int index) {
   if (phase == Phase::Leaving) return;
+  if (otherOpen && action != Action::ReturnToOpen && action != Action::SwitchStory) return;
   switch (action) {
     case Action::Word:
       if (index >= 0 && index < static_cast<int>(words.size())) {
@@ -264,13 +294,20 @@ void IfPlayActivity::run(const Action action, const int index) {
     case Action::Leave:
       leave();
       return;
+    case Action::ReturnToOpen:
+      onPlayStory(IfEngine::story(), IfEngine::storyTitle());
+      return;
+    case Action::SwitchStory:
+      phase = Phase::Playing;  // the open story is the one playing; leave() saves it, then switches
+      leave();
+      return;
   }
   updateRequired = true;
 }
 
 void IfPlayActivity::wrapStory(const int width) {
   lines.clear();
-  const int space = renderer.text.getWidth(STORY_FONT, " ");
+  const int space = renderer.text.getWidth(storyFont(), " ");
   const auto& story = screen.story();
   for (size_t p = 0; p < story.size(); ++p) {
     Line line{p, {}};
@@ -282,7 +319,7 @@ void IfPlayActivity::wrapStory(const int width) {
         const size_t end = run.text.find(' ', at);
         const std::string word = run.text.substr(at, end == std::string::npos ? std::string::npos : end - at);
         if (!word.empty()) {
-          const int w = renderer.text.getWidth(STORY_FONT, word.c_str(), style);
+          const int w = renderer.text.getWidth(storyFont(), word.c_str(), style);
           if (used > 0 && used + space + w > width) {
             lines.push_back(std::move(line));
             line = Line{p, {}};
@@ -307,7 +344,7 @@ void IfPlayActivity::button(const int x, const int y, const int w, const int h, 
   } else {
     renderer.rectangle.render(x, y, w, h, true, true);
   }
-  const int font = SMALL_FONT;
+  const int font = smallFont();
   const std::string text = renderer.text.truncate(font, label, w - 8);
   renderer.text.render(font, x + (w - renderer.text.getWidth(font, text.c_str())) / 2,
                        y + (h - renderer.text.getLineHeight(font)) / 2, text.c_str(), !filled);
@@ -318,7 +355,7 @@ int IfPlayActivity::renderStatus(int y) {
   // The grid is fixed-width; in a proportional font its columns are lost, so each row is split at
   // its wide gaps: the first part on the left, the last on the right ("Kitchen ... Score: 5").
   const int width = renderer.getScreenWidth();
-  const int lineH = renderer.text.getLineHeight(STATUS_FONT);
+  const int lineH = renderer.text.getLineHeight(statusFont());
   bool any = false;
   for (const std::string& row : screen.status()) {
     std::string text = row;
@@ -333,10 +370,10 @@ int IfPlayActivity::renderStatus(int y) {
     if (gap != std::string::npos) {
       right = text.substr(text.find_first_not_of(' ', gap));
     }
-    renderer.text.render(STATUS_FONT, MARGIN, y, left.c_str(), true, EpdFontFamily::BOLD);
+    renderer.text.render(statusFont(), MARGIN, y, left.c_str(), true, EpdFontFamily::BOLD);
     if (!right.empty()) {
-      right = renderer.text.truncate(STATUS_FONT, right.c_str(), width / 2);
-      renderer.text.render(STATUS_FONT, width - MARGIN - renderer.text.getWidth(STATUS_FONT, right.c_str()), y,
+      right = renderer.text.truncate(statusFont(), right.c_str(), width / 2);
+      renderer.text.render(statusFont(), width - MARGIN - renderer.text.getWidth(statusFont(), right.c_str()), y,
                            right.c_str());
     }
     y += lineH;
@@ -365,7 +402,7 @@ void IfPlayActivity::renderStory(const int top, const int bottom) {
     topLine = openAtEnd ? lines.size() : firstNew;
     if (phase == Phase::Playing) openAtEnd = false;
   }
-  const int lineH = renderer.text.getLineHeight(STORY_FONT);
+  const int lineH = renderer.text.getLineHeight(storyFont());
   // A story longer than the page gives up a strip at the bottom to Up and More (they had covered
   // text at the right edge).
   constexpr int PAGER_H = 44;
@@ -379,14 +416,14 @@ void IfPlayActivity::renderStory(const int top, const int bottom) {
   if (topLine >= lines.size() || lines.size() - topLine <= static_cast<size_t>(pageLines)) {
     topLine = lines.size() > static_cast<size_t>(pageLines) ? lines.size() - pageLines : 0;
   }
-  const int space = renderer.text.getWidth(STORY_FONT, " ");
+  const int space = renderer.text.getWidth(storyFont(), " ");
   int y = top;
   for (size_t i = topLine; i < lines.size() && i < topLine + pageLines; ++i) {
     int x = MARGIN;
     for (const auto& [word, style] : lines[i].words) {
       const EpdFontFamily::Style s = fontStyle(style);
-      const int w = renderer.text.getWidth(STORY_FONT, word.c_str(), s);
-      renderer.text.render(STORY_FONT, x, y, word.c_str(), true, s);
+      const int w = renderer.text.getWidth(storyFont(), word.c_str(), s);
+      renderer.text.render(storyFont(), x, y, word.c_str(), true, s);
       const std::string asCommand = commandWord(word);
       if (!asCommand.empty() && style != IfScreen::Style::Input) {
         targets.push_back({x - 2, y, w + 4, lineH, Action::Word, static_cast<int>(words.size())});
@@ -413,12 +450,12 @@ void IfPlayActivity::renderControls(int y) {
   y += GAP;
 
   if (phase == Phase::Leaving) {
-    renderer.text.render(STORY_FONT, MARGIN, y + 8, "Saving the story...");
+    renderer.text.render(storyFont(), MARGIN, y + 8, "Saving the story...");
     return;
   }
   if (!screen.error().empty()) {
-    renderer.text.render(SMALL_FONT, MARGIN, y,
-                         renderer.text.truncate(SMALL_FONT, screen.error().c_str(), inner).c_str());
+    renderer.text.render(smallFont(), MARGIN, y,
+                         renderer.text.truncate(smallFont(), screen.error().c_str(), inner).c_str());
     button(MARGIN, y + 30, inner, BUTTON_HEIGHT, "Leave the story", Action::Leave, 0, true);
     return;
   }
@@ -427,7 +464,7 @@ void IfPlayActivity::renderControls(int y) {
     return;
   }
   if (waiting != IfScreen::Input::Line) {
-    renderer.text.render(SMALL_FONT, MARGIN, y + 8, engineStarted ? "..." : "The story could not start.");
+    renderer.text.render(smallFont(), MARGIN, y + 8, engineStarted ? "..." : "The story could not start.");
     return;
   }
 
@@ -437,8 +474,8 @@ void IfPlayActivity::renderControls(int y) {
   const int boxW = inner - sendW - 2 * smallW - 3 * GAP;
   renderer.rectangle.render(MARGIN, y, boxW, BUTTON_HEIGHT, true, true);
   const std::string shown = command.empty() ? std::string("Tap words, or type") : "> " + command;
-  renderer.text.render(STORY_FONT, MARGIN + 10, y + (BUTTON_HEIGHT - renderer.text.getLineHeight(STORY_FONT)) / 2,
-                       renderer.text.truncate(STORY_FONT, shown.c_str(), boxW - 20).c_str(), true,
+  renderer.text.render(storyFont(), MARGIN + 10, y + (BUTTON_HEIGHT - renderer.text.getLineHeight(storyFont())) / 2,
+                       renderer.text.truncate(storyFont(), shown.c_str(), boxW - 20).c_str(), true,
                        command.empty() ? EpdFontFamily::ITALIC : EpdFontFamily::BOLD);
   targets.push_back({MARGIN, y, boxW, BUTTON_HEIGHT, Action::Keyboard, 0});
   int x = MARGIN + boxW + GAP;
@@ -469,6 +506,22 @@ void IfPlayActivity::render() {
   words.clear();
   renderer.clearScreen();
   int y = SubPage::header(renderer, title.c_str()) + 6;
+  if (otherOpen && phase != Phase::Leaving) {
+    // One story's engine per boot: the open one first.
+    const int inner = renderer.getScreenWidth() - 2 * MARGIN;
+    const std::string open = IfEngine::storyTitle() + " is still open.";
+    renderer.text.render(storyFont(), MARGIN, y + 20, renderer.text.truncate(storyFont(), open.c_str(), inner).c_str(),
+                         true, EpdFontFamily::BOLD);
+    y += 20 + renderer.text.getLineHeight(storyFont()) + 3 * GAP;
+    button(MARGIN, y, inner, BUTTON_HEIGHT, ("Return to " + IfEngine::storyTitle()).c_str(), Action::ReturnToOpen, 0);
+    y += BUTTON_HEIGHT + 2 * GAP;
+    button(MARGIN, y, inner, BUTTON_HEIGHT, ("Save it and open " + title).c_str(), Action::SwitchStory, 0, true);
+    y += BUTTON_HEIGHT + 2 * GAP;
+    renderer.text.render(smallFont(), MARGIN, y, "Switching restarts the reader: one story runs at a time.");
+    renderer.displayBuffer();
+    renderedVersion = screen.version();
+    return;
+  }
   y = renderStatus(y);
   // The command area at the bottom: command row, quick row, two compass rows.
   const int controlsH = BUTTON_HEIGHT + COMPASS_SIDE + 2 * GAP + 4;
