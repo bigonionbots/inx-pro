@@ -52,6 +52,10 @@ class HalGPIO {
    *  loop runs and gets handled a second time there. */
   void discardTouchSwipe();
 
+  /** Hides a button's press, hold and release from the screens until it is let go: a chord that
+   *  used it (AI + volume up, a screenshot) does not also play or confirm. */
+  void suppressUntilRelease(uint8_t buttonIndex) { suppressed_ |= static_cast<uint8_t>(1u << buttonIndex); }
+
   /** Swallow the touch that is currently held, up to and including its release.
    *  A finger can stay down across an activity transition — a page-turn refresh here runs
    *  ~1.8 s — and the release then synthesizes a tap/swipe on whichever screen is showing
@@ -135,6 +139,8 @@ class HalGPIO {
    *  (Up) and the right one Next (Down). The SDK reports them the other way round (vendor layout:
    *  HOME, NEXT, PREV); the volume rocker is left as it is. */
   bool bezelSwap_ = false;
+  uint8_t suppressed_ = 0;  ///< suppressUntilRelease() buttons, by bit
+  bool hidden(uint8_t buttonIndex) const { return (suppressed_ >> buttonIndex) & 1; }
   uint8_t mapButton(uint8_t buttonIndex) const;
 };
 

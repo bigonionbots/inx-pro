@@ -775,17 +775,24 @@ void loop() {
   gpio.update();
   logButtonEdges();
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  // AI + volume up: a screenshot to /screenshots (AI + volume down is listening mode's unlock).
+  // Volume up, then AI: a screenshot to /screenshots (AI + volume down is listening mode's unlock).
+  // The AI press is kept from the screen (in the player it would play or pause); pressed first, it
+  // has already done its job there.
   {
     static bool shotHeld = false;
     const bool volumeUp = gpio.isPressed(HalGPIO::BTN_UP) && gpio.pressedVolumeKey() == HalGPIO::VolumeKey::Up;
     if (volumeUp && gpio.isAiButtonPressed()) {
       if (!shotHeld) {
         shotHeld = true;
+        gpio.suppressUntilRelease(HalGPIO::BTN_CONFIRM);
         std::string path;
         std::string stamp;  // from the battery-backed clock: the system time is only set once synced
         HalGPIO::DateTime clock;
-        if (gpio.readDateTime(clock) && clock.year >= 2024) {
+        const bool clockRead = gpio.readDateTime(clock);
+        if (!clockRead || clock.year < 2024) {
+          INX_SERIAL.printf("[SHOT] clock %s (year %u): named by uptime; set it in Settings > Clock > Sync\n",
+                            clockRead ? "not set" : "unreadable", clock.year);
+        } else {
           char text[20];
           snprintf(text, sizeof(text), "%04u%02u%02u-%02u%02u%02u", clock.year, clock.month, clock.day, clock.hour,
                    clock.minute, clock.second);
@@ -793,10 +800,10 @@ void loop() {
         }
         const bool saved = Screenshot::save(renderer, path, stamp);
         INX_SERIAL.printf("[%lu] [SHOT] %s %s\n", millis(), saved ? "saved" : "failed", path.c_str());
-        if (saved && frontlight.brightness() > 0) {  // a blink says it is taken; the screen is left alone
-          frontlight.off();
-          delay(150);
-          frontlight.on();
+        if (saved) {
+          // A full-panel flash says it is taken: the screen redrawn as it was, through black.
+          renderer.syncWriteBufferFromActive();
+          display.displayBuffer(HalDisplay::FULL_REFRESH);
         }
       }
     } else {

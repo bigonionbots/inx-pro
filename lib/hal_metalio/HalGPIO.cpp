@@ -147,6 +147,11 @@ bool HalGPIO::isAiButtonPressed() const { return gpio_get_level(GPIO_NUM_61) == 
 
 void HalGPIO::update() {
   inputMgr.update();
+  for (uint8_t b = 0; b < 8; ++b) {  // a suppressed button is shown again once its release has passed
+    if (hidden(b) && !inputMgr.isPressed(b) && !inputMgr.wasReleased(b)) {
+      suppressed_ = static_cast<uint8_t>(suppressed_ & ~(1u << b));
+    }
+  }
   if (inputMgr.wasPressed(BTN_UP) || inputMgr.wasPressed(BTN_DOWN)) {
     // The SDK just sampled the expander for this update; readPressedKeys() returns that cached
     // sample (20 ms), so this costs no bus traffic. A bezel key press shows no volume key.
@@ -218,19 +223,38 @@ uint8_t HalGPIO::mapButton(const uint8_t buttonIndex) const {
   return buttonIndex;
 }
 
-bool HalGPIO::isPressed(uint8_t buttonIndex) const { return inputMgr.isPressed(mapButton(buttonIndex)); }
+bool HalGPIO::isPressed(uint8_t buttonIndex) const {
+  const uint8_t b = mapButton(buttonIndex);
+  return !hidden(b) && inputMgr.isPressed(b);
+}
 
 bool HalGPIO::wasPressed(uint8_t buttonIndex) const {
-  return inputMgr.wasPressed(mapButton(buttonIndex)) || ((touchPressedEvents >> buttonIndex) & 1);
+  const uint8_t b = mapButton(buttonIndex);
+  return (!hidden(b) && inputMgr.wasPressed(b)) || ((touchPressedEvents >> buttonIndex) & 1);
 }
 
-bool HalGPIO::wasAnyPressed() const { return inputMgr.wasAnyPressed() || touchPressedEvents != 0; }
+bool HalGPIO::wasAnyPressed() const {
+  if (touchPressedEvents != 0) return true;
+  if (!suppressed_) return inputMgr.wasAnyPressed();
+  for (uint8_t b = 0; b <= BTN_POWER; ++b) {
+    if (!hidden(b) && inputMgr.wasPressed(b)) return true;
+  }
+  return false;
+}
 
 bool HalGPIO::wasReleased(uint8_t buttonIndex) const {
-  return inputMgr.wasReleased(mapButton(buttonIndex)) || ((touchReleasedEvents >> buttonIndex) & 1);
+  const uint8_t b = mapButton(buttonIndex);
+  return (!hidden(b) && inputMgr.wasReleased(b)) || ((touchReleasedEvents >> buttonIndex) & 1);
 }
 
-bool HalGPIO::wasAnyReleased() const { return inputMgr.wasAnyReleased() || touchReleasedEvents != 0; }
+bool HalGPIO::wasAnyReleased() const {
+  if (touchReleasedEvents != 0) return true;
+  if (!suppressed_) return inputMgr.wasAnyReleased();
+  for (uint8_t b = 0; b <= BTN_POWER; ++b) {
+    if (!hidden(b) && inputMgr.wasReleased(b)) return true;
+  }
+  return false;
+}
 
 unsigned long HalGPIO::getHeldTime() const { return inputMgr.getHeldTime(); }
 

@@ -67,6 +67,7 @@ upstream project's releases, which have no Metalio build.
 | Hold **volume down + power** for 2 s | Restart |
 | Hold the **AI button** for 10 s | Restart, even if the firmware is stuck |
 | Hold **volume down + AI button** for 1 s | Unlock listening mode |
+| Hold **volume up**, then press the **AI button** | Screenshot to `/screenshots` (also `http://<device>/api/screenshot` from the web dashboard) |
 | AI button held while plugging USB in | Download mode, for flashing |
 
 ## Audiobooks
