@@ -26,6 +26,10 @@
 #if INX_HAS_AUDIO_MODULE
 extern void onGoToAudiobooks();
 #endif
+#if INX_HAS_PUZZLES
+#include "images/Gamepad.h"
+extern void onGoToGames();
+#endif
 
 namespace {
 struct AppItem {
@@ -44,6 +48,9 @@ constexpr AppItem kMenuItems[] = {
     {"OPDS", "Browse books from OPDS catalogs", Search},
 #if INX_HAS_AUDIO_MODULE
     {"Audiobooks", "Play audiobooks and Audiobookshelf", Headphones},
+#endif
+#if INX_HAS_PUZZLES
+    {"Games", "Sudoku, Pattern and Keen", Gamepad},
 #endif
 };
 
@@ -123,6 +130,11 @@ void AppsActivity::openSelected() {
 #if INX_HAS_AUDIO_MODULE
     case 7:
       onGoToAudiobooks();
+      break;
+#endif
+#if INX_HAS_PUZZLES
+    case 7 + kAudioRows:
+      onGoToGames();
       break;
 #endif
     default:

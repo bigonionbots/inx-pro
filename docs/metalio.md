@@ -9,6 +9,7 @@ branch and comes as preview builds.
 - [Buttons and gestures](#buttons-and-gestures)
 - [Audiobooks](#audiobooks)
 - [Read-along books](#read-along-books)
+- [Games](#games)
 - [SD card](#sd-card)
 - [Building from source](#building-from-source)
 - [Recovery](#recovery)
@@ -28,6 +29,7 @@ branch and comes as preview builds.
 | Audiobooks on the speaker or Bluetooth headphones | Works |
 | Audiobookshelf: streaming, downloads, progress, stats, bookmarks | Works |
 | Read-along EPUBs (narration with the text following it) | Works |
+| Games: Sudoku, Pattern, Keen | Works |
 | Bluetooth page turners (BLE HID) | Built in, **not tested** on a real remote |
 | 4G modem, camera, microphone | Not supported |
 | Light sleep | Not supported (deep sleep is) |
@@ -107,6 +109,19 @@ these books).
   **sentence**, the **word** (estimated, since the books time sentences, not words), or **off**.
   Following the estimated word also turns the page in the middle of a sentence that runs over.
 - Large books are fine (tested with a 1 GB book); the audio is read straight from the EPUB.
+
+## Games
+
+**Apps > Games** has three logic puzzles from Simon Tatham's Portable Puzzle Collection (MIT):
+
+- **Sudoku:** tap a cell, then a digit. **Notes** switches the taps to pencil marks.
+- **Pattern** (nonograms): shade the picture from the row and column clues. A tap fills a cell, a
+  second tap clears it; **Cross** marks cells you know are empty.
+- **Keen:** fill the grid so each cage makes its clue with the given operation.
+
+**New** starts a puzzle at a chosen level, or the same one over. **Undo** and **Redo** go through
+your moves. The game in progress is saved after every move and comes back when you return, with a
+count of puzzles solved at each level.
 
 ## SD card
 

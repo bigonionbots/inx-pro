@@ -25,10 +25,16 @@ class AppsActivity final : public UiPage {
   static constexpr int kRowHeight = 100;
   static constexpr int kCompactRowHeight = 92;
 #if INX_HAS_AUDIO_MODULE
-  static constexpr int kMenuItemCount = 8;  // + Audiobooks
+  static constexpr int kAudioRows = 1;  // Audiobooks
 #else
-  static constexpr int kMenuItemCount = 7;
+  static constexpr int kAudioRows = 0;
 #endif
+#if INX_HAS_PUZZLES
+  static constexpr int kGameRows = 1;  // Games
+#else
+  static constexpr int kGameRows = 0;
+#endif
+  static constexpr int kMenuItemCount = 7 + kAudioRows + kGameRows;
 
   std::function<void()> onBack_;
   std::unique_ptr<Activity> subActivity_;
