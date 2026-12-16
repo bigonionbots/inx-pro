@@ -68,8 +68,8 @@ void metalioWifiPreinit();
 #endif
 #if INX_HAS_IF
 #include "activity/settings/IfLibraryActivity.h"
-#include "activity/settings/IfdbActivity.h"
 #include "activity/settings/IfPlayActivity.h"
+#include "activity/settings/IfdbActivity.h"
 #endif
 #include "activity/settings/ListeningStatsActivity.h"
 #include "system/AudioLink.h"
