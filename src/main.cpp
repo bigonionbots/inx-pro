@@ -66,6 +66,10 @@ void metalioWifiPreinit();
 #include "activity/settings/GamesMenuActivity.h"
 #include "activity/settings/PuzzleActivity.h"
 #endif
+#if INX_HAS_IF
+#include "activity/settings/IfLibraryActivity.h"
+#include "activity/settings/IfPlayActivity.h"
+#endif
 #include "activity/settings/ListeningStatsActivity.h"
 #include "system/AudioLink.h"
 #include "system/AudioModule.h"
@@ -464,6 +468,18 @@ void onGoToHeatmapReport(const HomeTheme::HeatmapView view) {
 void onGoToGames() {
   switchTo<GamesMenuActivity>(render, input, [] { onGoToHome(); });
 }
+
+#if INX_HAS_IF
+/** Games -> Stories: interactive fiction on the card. */
+void onGoToStories() {
+  switchTo<IfLibraryActivity>(render, input, [] { onGoToGames(); });
+}
+
+/** A story: leaving it restarts the reader into Stories (IfEngine), so onClose is not reached. */
+void onPlayStory(const std::string& path, const std::string& title) {
+  switchTo<IfPlayActivity>(render, input, path, title, [] { onGoToStories(); });
+}
+#endif
 
 /** A puzzle from the collection (PuzzleGames.h); back returns to the Games menu. */
 void onGoToPuzzle(const PuzzleGame& game) {

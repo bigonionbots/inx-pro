@@ -28,6 +28,10 @@
 #if INX_HAS_GAMES
 extern void onGoToGameBoy();
 #endif
+#if INX_HAS_IF
+#include "images/BookAtlas.h"
+extern void onGoToStories();
+#endif
 #if INX_HAS_PUZZLES
 extern void onGoToPuzzle(const PuzzleGame& game);
 #endif
@@ -44,6 +48,9 @@ struct GameItem {
 constexpr GameItem kGames[] = {
 #if INX_HAS_GAMES
     {"Game Boy", "Play Game Boy and Game Boy Color games", Gamepad, onGoToGameBoy},
+#endif
+#if INX_HAS_IF
+    {"Stories", "Interactive fiction: text adventures", BookAtlas, onGoToStories},
 #endif
 #if INX_HAS_PUZZLES
     {"Sudoku", "Number puzzles, from beginner to expert", SudokuIcon, [] { onGoToPuzzle(PuzzleGames::SUDOKU); }},

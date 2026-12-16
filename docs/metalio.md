@@ -40,8 +40,8 @@ Preview builds are on the [releases page](https://github.com/bigonionbots/inx-pr
 (the `metalio-…` pre-releases), each with step-by-step instructions. In short:
 
 1. Install **esptool 5.4 or newer** (`pip install --upgrade esptool`). Older versions don't know the ESP32-S31.
-2. Put the device in **download mode**: connect it straight to the computer (not through a USB hub),
-   hold the **AI button**, press reset (or power it off and on), then let go.
+2. Put the device in **download mode**: unplug USB, hold the **AI button**, plug USB in (straight to
+   the computer, not through a hub), then let go after a second.
 3. **Back up the firmware it has now.** This file is your way back to it:
    ```
    esptool --chip esp32s31 --port PORT read-flash 0 0x1000000 metalio-backup.bin
@@ -67,7 +67,7 @@ upstream project's releases, which have no Metalio build.
 | Hold **volume down + power** for 2 s | Restart |
 | Hold the **AI button** for 10 s | Restart, even if the firmware is stuck |
 | Hold **volume down + AI button** for 1 s | Unlock listening mode |
-| AI button held while resetting | Download mode, for flashing |
+| AI button held while plugging USB in | Download mode, for flashing |
 
 ## Audiobooks
 
@@ -161,9 +161,10 @@ the chip, and some serial tools do that when they open the port.
 
 ## Recovery
 
-A flash that stops part-way (a loose cable, a USB hub, a network USB link) can leave the device
-unable to start. Nothing is broken: the chip's download mode is in ROM. Hold the AI button while
-resetting, then flash again, or write your backup back:
+A flash that stops part-way (a loose cable, a USB hub, a network USB link), or a build that crashes
+as it starts, can leave the device unable to start. Nothing is broken: the chip's download mode is in
+ROM. Unplug USB, hold the AI button, plug USB in, and let go after a second: the port then stays
+present (a device that keeps restarting makes it come and go). Flash again, or write your backup back:
 
 ```
 esptool --chip esp32s31 --port PORT write-flash 0x0 metalio-backup.bin

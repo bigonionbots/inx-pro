@@ -50,7 +50,11 @@ constexpr AppItem kMenuItems[] = {
     {"Audiobooks", "Play audiobooks and Audiobookshelf", Headphones},
 #endif
 #if INX_HAS_PUZZLES
+#if INX_HAS_IF
+    {"Games", "Stories, Sudoku, Pattern and Keen", Gamepad},
+#else
     {"Games", "Sudoku, Pattern and Keen", Gamepad},
+#endif
 #endif
 };
 
