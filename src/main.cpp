@@ -62,6 +62,10 @@ void metalioWifiPreinit();
 #endif
 #include "activity/settings/AbsActivity.h"
 #include "activity/settings/AudioPlayerActivity.h"
+#if INX_HAS_PUZZLES
+#include "activity/settings/GamesMenuActivity.h"
+#include "activity/settings/PuzzleActivity.h"
+#endif
 #include "activity/settings/ListeningStatsActivity.h"
 #include "system/AudioLink.h"
 #include "system/AudioModule.h"
@@ -454,6 +458,18 @@ void onGoToStatistics() {
 void onGoToHeatmapReport(const HomeTheme::HeatmapView view) {
   switchTo<HeatmapReport>(render, input, view, [] { onGoToHome(); });
 }
+
+#if INX_HAS_PUZZLES
+/** The Games menu (Apps): each puzzle opens from it and comes back to it. */
+void onGoToGames() {
+  switchTo<GamesMenuActivity>(render, input, [] { onGoToHome(); });
+}
+
+/** A puzzle from the collection (PuzzleGames.h); back returns to the Games menu. */
+void onGoToPuzzle(const PuzzleGame& game) {
+  switchTo<PuzzleActivity>(render, input, game, [] { onGoToGames(); });
+}
+#endif
 
 #if INX_HAS_AUDIO_MODULE
 void onGoToAudiobooks() {
