@@ -88,7 +88,8 @@ void zcodeIfids(const uint8_t* h, std::vector<std::string>& ifids) {
 void uuidIfid(FsFile& file, const uint32_t offset, const uint32_t length, std::vector<std::string>& ifids) {
   constexpr size_t CHUNK = 4096;
   constexpr size_t KEEP = 48;  // the marker and its 36 characters, across a chunk boundary
-  static char buffer[CHUNK + KEEP];
+  std::vector<char> scratch(CHUNK + KEEP);  // on the heap (PSRAM): not a static in internal RAM
+  char* buffer = scratch.data();
   size_t carried = 0;
   uint32_t done = 0;
   file.seekSet(offset);
