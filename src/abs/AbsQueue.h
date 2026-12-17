@@ -60,7 +60,11 @@ std::vector<Entry> entries();
 
 bool contains(const std::string& itemId);
 
-/** Adds a book at the end (no-op if queued). `now`: may download on battery. */
+/**
+ * Adds a book at the end (no-op if queued). `now`: may download on battery. Plex music goes in the
+ * same queue, as "plex:album:<key>", "plex:playlist:<key>" or "plex:track:<key>" (MusicDownload
+ * fetches it into /music); one download of either kind runs at a time.
+ */
 void add(const std::string& itemId, const std::string& title, const std::string& author, bool now = false);
 
 /** Takes a book out of the queue; stops its download and deletes what it had downloaded. */
@@ -95,6 +99,14 @@ void resumeAfterScreen();
 
 /** On a charger (external power on VBUS), as last checked. */
 bool charging();
+/** A running download's progress, of either kind (`known` false when it is not the one running). */
+struct Progress {
+  bool known = false;
+  uint64_t doneBytes = 0;
+  uint64_t totalBytes = 0;
+  uint32_t bytesPerSecond = 0;
+};
+Progress progress(const std::string& itemId);
 
 /** Increments whenever the queue or a state in it changes, so screens know to redraw. */
 uint32_t changeCounter();

@@ -27,6 +27,7 @@
 #include "activity/network/WifiSelectionActivity.h"
 #include "activity/page/SubPage.h"
 #include "activity/util/KeyboardEntryActivity.h"
+#include "plex/MusicDownload.h"
 #include "state/SystemSetting.h"
 #include "system/AudioPlayer.h"
 #include "system/Fonts.h"
@@ -117,6 +118,8 @@ void AbsActivity::onEnter() {
       downloadsFrom = View::Home;
       showView(View::Download);  // the queue needs nothing from the server
     }
+  } else if (openDownloads) {
+    showView(View::Download);  // the queue (Plex music too) needs no Audiobookshelf sign-in
   } else {
     showView(View::SignIn);
   }
@@ -347,7 +350,7 @@ bool AbsActivity::preventAutoSleep() {
   // On the charger the queue keeps the T5 awake by itself (AbsQueue::keepAwake()); a download
   // started on battery does so only while its page is open.
   return ActivityWithSubactivity::preventAutoSleep() || busy ||
-         (view == View::Download && AbsDownloader::status().active);
+         (view == View::Download && (AbsDownloader::status().active || MusicDownload::status().active));
 }
 
 void AbsActivity::showView(const View next) {
@@ -592,7 +595,8 @@ void AbsActivity::loop() {
   const bool coverTick = coversArrived && !busy;
   // The Downloads page: progress every few seconds while one runs, and any change in the queue.
   const bool downloadTick =
-      view == View::Download && ((AbsDownloader::status().active && millis() - lastRenderMs >= DOWNLOAD_REDRAW_MS) ||
+      view == View::Download && (((AbsDownloader::status().active || MusicDownload::status().active) &&
+                                  millis() - lastRenderMs >= DOWNLOAD_REDRAW_MS) ||
                                  AbsQueue::changeCounter() != renderedQueue);
   if (ScreenComponents::wifiIconStale()) updateRequired = true;  // the header's Wi-Fi icon
   if (updateRequired || downloadTick || coverTick) {
@@ -1376,7 +1380,6 @@ void AbsActivity::renderShow(int y) {
 void AbsActivity::renderDownload(int y) {
   // The download queue: the charger, the books in order with their state, and the controls.
   const std::vector<AbsQueue::Entry> queued = AbsQueue::entries();
-  const AbsDownloader::Status s = AbsDownloader::status();
   const int width = renderer.getScreenWidth();
   const int inner = width - 2 * MARGIN;
   const int font = systemFontId();
@@ -1417,7 +1420,8 @@ void AbsActivity::renderDownload(int y) {
     const AbsQueue::Entry& e = queued[i];
     const bool selected = i == downloadSel;
     const int cover = BOOK_ROW_HEIGHT - 2 * ROW_COVER_INSET;
-    drawCover(e.itemId, MARGIN, y + ROW_COVER_INSET, cover);
+    const bool plex = e.itemId.rfind("plex:", 0) == 0;
+    if (!plex) drawCover(e.itemId, MARGIN, y + ROW_COVER_INSET, cover);  // Plex music: no server cover here
     const int textX = MARGIN + cover + GAP;
     const int textW = inner - cover - GAP;
     const std::string title = (selected ? "> " : "") + std::to_string(i + 1) + ". " + e.title;
@@ -1425,8 +1429,9 @@ void AbsActivity::renderDownload(int y) {
                          selected ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
     std::string state;
     switch (e.state) {
-      case AbsQueue::State::Downloading:
-        if (s.itemId == e.itemId && s.totalBytes) {
+      case AbsQueue::State::Downloading: {
+        const AbsQueue::Progress s = AbsQueue::progress(e.itemId);
+        if (s.known && s.totalBytes) {
           // Speed first, so it survives truncation: "DL 270 k/s 45%  -  ...".
           char speed[24] = "";
           if (s.bytesPerSecond) snprintf(speed, sizeof(speed), "%.0f k/s ", s.bytesPerSecond / 1024.0);
@@ -1443,6 +1448,7 @@ void AbsActivity::renderDownload(int y) {
           state = "Downloading...";
         }
         break;
+      }
       case AbsQueue::State::Starting:
         state = "Starting...";
         break;

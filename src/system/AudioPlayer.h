@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "abs/AbsClient.h"
+#include "plex/PlexClient.h"
 #include "system/AudioBookmarks.h"
 
 namespace AudioPlayer {
@@ -50,6 +51,8 @@ struct View {
   bool paused = false;
   bool finished = false;
   bool remote = false;  ///< streaming from Audiobookshelf
+  bool music = false;   ///< music (Plex, /music): one timeline, no bookmarks, no book menu
+  uint8_t repeat = 0;   ///< music's repeat: 0 off, 1 the album or playlist, 2 the track
   /** Neither the module nor USB headphones ready yet; playback resumes by itself when one is. */
   bool waitingForModule = false;
   std::string title;
@@ -120,6 +123,17 @@ bool openRecent(const RecentAudiobook& recent, bool startPaused = false);
 std::string coverFor(const Book& book);
 /** Streams an Audiobookshelf item over Wi-Fi from its saved (and synced) position. */
 bool openRemote(const Abs::ItemDetail& item);
+/**
+ * Streams music from Plex: an album's or playlist's (`key`) playable tracks as one book, a chapter
+ * each. Starts at track `first` of `list` (-1: where it was left). `cover`: a picture on the card,
+ * or "". Not in the recent list, and nothing is synced to a server.
+ */
+bool openPlex(const std::string& key, const std::string& title, const std::string& artist,
+              const std::vector<Plex::Track>& list, int first, const std::string& cover);
+/** Music's repeat: off, the whole album or playlist, then the track playing; and round again. */
+void cycleRepeat();
+/** Plays an album folder on the card (/music) as music, from track `first` (-1: where it was left). */
+bool openMusicFolder(const std::string& folder, const std::string& title, const std::string& artist, int first);
 /**
  * Opens a book at its saved position and starts playing (or, `startPaused`, waits paused there:
  * play starts the stream). Turns the module link and power on.

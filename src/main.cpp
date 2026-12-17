@@ -62,6 +62,8 @@ void metalioWifiPreinit();
 #endif
 #include "activity/settings/AbsActivity.h"
 #include "activity/settings/AudioPlayerActivity.h"
+#include "activity/settings/PlexActivity.h"
+#include "plex/PlexClient.h"
 #if INX_HAS_PUZZLES
 #include "activity/settings/GamesMenuActivity.h"
 #include "activity/settings/PuzzleActivity.h"
@@ -465,6 +467,23 @@ void onGoToHeatmapReport(const HomeTheme::HeatmapView view) {
   switchTo<HeatmapReport>(render, input, view, [] { onGoToHome(); });
 }
 
+#if INX_HAS_AUDIO_MODULE
+void onGoToAudiobooksFrom(const std::function<void()>& onBack);
+void onGoToAudiobooks();
+void onOpenMusicDownloads();
+void onGoToMusic() {
+  // Back from Now Playing returns here.
+  switchTo<PlexActivity>(
+      render, input, [] { onGoToHome(); }, [] { onGoToAudiobooksFrom([] { onGoToMusic(); }); },
+      [] { onOpenMusicDownloads(); });
+}
+
+/** The download queue (audiobooks and Plex music), opened from Music: back returns there. */
+void onOpenMusicDownloads() {
+  switchTo<AbsActivity>(render, input, [] { onGoToMusic(); }, [] { onGoToAudiobooks(); }, "", true);
+}
+#endif
+
 #if INX_HAS_PUZZLES
 /** The Games menu (Apps): each puzzle opens from it and comes back to it. */
 void onGoToGames() {
@@ -749,6 +768,7 @@ void setup() {
   AudioLink::begin();
   AudioPlayer::begin();
   Abs::begin();
+  Plex::begin();
   AbsQueue::begin();
   AbsWifi::prepare();
 #endif

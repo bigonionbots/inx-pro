@@ -65,6 +65,7 @@ class AudioPlayerActivity final : public Activity {
     SleepMore,
     SleepCancel,
     ShowBookmarks,
+    CycleRepeat,     ///< music: off, the album or playlist, the track
     AddBookmark,     ///< at the position now
     OpenBookmark,    ///< index = into markList: play on from it
     RenameBookmark,  ///< index = into markList: the keyboard

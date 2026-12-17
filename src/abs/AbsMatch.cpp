@@ -21,6 +21,7 @@
 #include "AbsWifi.h"
 #include "AbsWorker.h"
 #include "system/AudioModule.h"
+#include "system/AudioPlayer.h"
 
 namespace AbsMatch {
 namespace {
@@ -247,6 +248,12 @@ void service() {
   }
   if (refreshing.load() || !Abs::signedIn() || !AbsWifi::connected()) return;
   if (everRefreshed && millis() - lastRefreshMs < refreshWaitMs) return;
+  // Not while something streams: the refresh's pages compete with the audio for a slow connection
+  // (music from Plex stuttered while one ran). It runs once the player stops or plays from the card.
+  {
+    const AudioPlayer::View player = AudioPlayer::view();
+    if (player.open && player.remote && !player.paused) return;
+  }
   everRefreshed = true;
   lastRefreshMs = millis();
   refreshing = true;

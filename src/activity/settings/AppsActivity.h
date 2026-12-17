@@ -25,7 +25,7 @@ class AppsActivity final : public UiPage {
   static constexpr int kRowHeight = 100;
   static constexpr int kCompactRowHeight = 92;
 #if INX_HAS_AUDIO_MODULE
-  static constexpr int kAudioRows = 1;  // Audiobooks
+  static constexpr int kAudioRows = 2;  // Audiobooks, Music
 #else
   static constexpr int kAudioRows = 0;
 #endif

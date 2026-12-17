@@ -29,6 +29,7 @@ extern void onGoToAudiobooks();
 #if INX_HAS_PUZZLES
 #include "images/Gamepad.h"
 extern void onGoToGames();
+extern void onGoToMusic();
 #endif
 
 namespace {
@@ -48,6 +49,7 @@ constexpr AppItem kMenuItems[] = {
     {"OPDS", "Browse books from OPDS catalogs", Search},
 #if INX_HAS_AUDIO_MODULE
     {"Audiobooks", "Play audiobooks and Audiobookshelf", Headphones},
+    {"Music", "Albums and playlists from your Plex server", Headphones},
 #endif
 #if INX_HAS_PUZZLES
 #if INX_HAS_IF
@@ -136,6 +138,9 @@ void AppsActivity::openSelected() {
 #if INX_HAS_AUDIO_MODULE
     case 7:
       onGoToAudiobooks();
+      break;
+    case 8:
+      onGoToMusic();
       break;
 #endif
 #if INX_HAS_PUZZLES

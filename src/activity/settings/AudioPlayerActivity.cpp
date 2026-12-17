@@ -26,6 +26,9 @@
 #include "images/PlayerHeadphones.h"
 #include "images/PlayerLock.h"
 #include "images/PlayerMore.h"
+#include "images/PlayerRepeat.h"
+#include "images/PlayerRepeatOn.h"
+#include "images/PlayerRepeatOneOn.h"
 #include "images/PlayerReplay10.h"
 #include "images/PlayerSkipNext.h"
 #include "images/PlayerSkipPrevious.h"
@@ -51,6 +54,11 @@ extern void onGoToAudioModule();
 extern void onGoToListeningStats();
 
 namespace {
+
+/** Music's repeat button: off, the album or playlist (on), the track (one, on). */
+const uint8_t* repeatIcon(const uint8_t mode) {
+  return mode == 2 ? PlayerRepeatOneOn : mode == 1 ? PlayerRepeatOn : PlayerRepeat;
+}
 
 constexpr int MARGIN = 20;
 constexpr int ROW_HEIGHT = UiLayout::LIST_ITEM_HEIGHT;
@@ -332,6 +340,10 @@ void AudioPlayerActivity::run(const Action action, const int index) {
       ListeningLock::lock();
 #endif
       return;
+    case Action::CycleRepeat:
+      AudioPlayer::cycleRepeat();
+      updateRequired = true;
+      return;
     case Action::ShowBookmarks:
       showView(View::Bookmarks);
       return;
@@ -566,7 +578,7 @@ void AudioPlayerActivity::render() {
   renderer.clearScreen();
   const char* title = view == View::Books       ? "Audiobooks"
                       : view == View::Output    ? "Audio Output"
-                      : view == View::Chapters  ? "Chapters"
+                      : view == View::Chapters  ? (AudioPlayer::view().music ? "Tracks" : "Chapters")
                       : view == View::Speed     ? "Playback Speed"
                       : view == View::Sleep     ? "Sleep Timer"
                       : view == View::Menu      ? "Audiobooks"
@@ -660,7 +672,8 @@ void AudioPlayerActivity::renderNowPlaying(int y) {
   const int smallLine = renderer.text.getLineHeight(smallFont);
 
   // The menu (books, Audiobookshelf, stats, output) at the column's top right; the title beside it.
-  iconButton(PlayerMore, width - MARGIN - 24, y + 24, Action::ShowMenu, 0, 64);
+  // Music has none of those: no menu.
+  if (!v.music) iconButton(PlayerMore, width - MARGIN - 24, y + 24, Action::ShowMenu, 0, 64);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   iconButton(PlayerLock, width - MARGIN - 24 - 64, y + 24, Action::Lock, 0, 64);
 #endif
@@ -727,7 +740,7 @@ void AudioPlayerActivity::renderNowPlaying(int y) {
   const uint32_t partAt = chaptered ? v.chapterPositionMs : v.positionMs;
   const uint32_t partLength = chaptered ? v.chapterDurationMs : v.durationMs;
   bar(partAt, partLength, 8);
-  if ((chaptered || v.trackCount > 1) && v.bookDurationMs) bar(v.bookPositionMs, v.bookDurationMs, 4);
+  if (!v.music && (chaptered || v.trackCount > 1) && v.bookDurationMs) bar(v.bookPositionMs, v.bookDurationMs, 4);
 
   // The transport: previous chapter, back 10 s, play/pause, forward 30 s, next chapter.
   const int slot = columnW / 5;
@@ -759,6 +772,7 @@ void AudioPlayerActivity::renderNowPlaying(int y) {
     iconButton(PlayerSleep, controlX(1), controlsCy, Action::ShowSleep, 0, 80);
   }
   if (v.bookmarksAvailable) iconButton(PlayerBookmark, controlX(2), controlsCy, Action::ShowBookmarks, 0, 80);
+  if (v.music) iconButton(repeatIcon(v.repeat), controlX(2), controlsCy, Action::CycleRepeat, 0, 80);
   if (chaptered) iconButton(PlayerChapters, controlX(3), controlsCy, Action::ShowChapters, 0, 80);
   iconButton(v.output == audiolink::Output::Bluetooth ? PlayerHeadphones : PlayerSpeaker, controlX(4), controlsCy,
              Action::ShowOutput, 0, 80);
@@ -788,7 +802,8 @@ void AudioPlayerActivity::renderNowPlayingPortrait(int y) {
   const int chapterLine = renderer.text.getLineHeight(chapterFont);
   const int smallLine = renderer.text.getLineHeight(smallFont);
   const bool chaptered = v.chapter >= 0;
-  const bool twoBars = (chaptered || v.trackCount > 1) && v.bookDurationMs;
+  // Music: the song's own timeline only (not the album's as well).
+  const bool twoBars = !v.music && (chaptered || v.trackCount > 1) && v.bookDurationMs;
 
   // What goes under the cover, from the bottom up, so the cover gets the rest.
   constexpr int TRANSPORT_ICON = 76;
@@ -828,8 +843,10 @@ void AudioPlayerActivity::renderNowPlayingPortrait(int y) {
   {
     const int mx = coverX + side - 36;
     const int my = y + 36;
-    renderer.rectangle.fill(mx - 28, my - 28, 56, 56, false, true);
-    iconButton(PlayerMore, mx, my, Action::ShowMenu, 0, 72);
+    if (!v.music) {  // music has no book menu (books, Audiobookshelf)
+      renderer.rectangle.fill(mx - 28, my - 28, 56, 56, false, true);
+      iconButton(PlayerMore, mx, my, Action::ShowMenu, 0, 72);
+    }
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
     // Listening mode at its top left.
     const int lx = coverX + 36;
@@ -945,6 +962,9 @@ void AudioPlayerActivity::renderNowPlayingPortrait(int y) {
   if (v.bookmarksAvailable) {
     iconButton(PlayerBookmark, controlX(2), controlsCy, Action::ShowBookmarks, 0, controlSlot, CONTROL_ICON);
   }
+  // Music has no bookmarks: repeat in their place (off, the album or playlist, the track).
+  if (v.music)
+    iconButton(repeatIcon(v.repeat), controlX(2), controlsCy, Action::CycleRepeat, 0, controlSlot, CONTROL_ICON);
   iconButton(v.output == audiolink::Output::Bluetooth ? PlayerHeadphones : PlayerSpeaker, controlX(4), controlsCy,
              Action::ShowOutput, 0, controlSlot, CONTROL_ICON);
   (void)font;

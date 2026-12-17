@@ -51,7 +51,14 @@ std::atomic<uint32_t> rangeFetches{0};
 
 HttpAudioFile::Stats HttpAudioFile::stats() { return {streamOpens.load(), streamDrops.load(), rangeFetches.load()}; }
 
-HttpAudioFile::HttpAudioFile(std::string url) : url_(std::move(url)) {}
+HttpAudioFile::HttpAudioFile(std::string url, const bool absAuth)
+    : url_(std::move(url)), absAuth_(absAuth), paceBytesPerS_(STREAM_PACE_BYTES_PER_S) {}
+
+void HttpAudioFile::paceFor(const uint32_t durationMs) {
+  if (durationMs < 1000 || size_ == 0) return;
+  const uint64_t bytesPerS = size_ * 1000 / durationMs;
+  paceBytesPerS_ = static_cast<uint32_t>(std::max<uint64_t>(STREAM_PACE_BYTES_PER_S, bytesPerS * 3));
+}
 
 HttpAudioFile::~HttpAudioFile() {
   closeStream();
@@ -83,7 +90,7 @@ bool HttpAudioFile::openStream(const uint64_t start) {
     snprintf(range, sizeof(range), "bytes=%llu-", static_cast<unsigned long long>(start));
     esp_http_client_set_header(client, "Range", range);
     esp_http_client_set_header(client, "User-Agent", "inx-pro/" INX_VERSION);
-    const std::string auth = Abs::authorization();
+    const std::string auth = absAuth_ ? Abs::authorization() : "";
     if (!auth.empty()) esp_http_client_set_header(client, "Authorization", auth.c_str());
     int status = 0;
     int64_t contentLength = -1;
@@ -106,7 +113,7 @@ bool HttpAudioFile::openStream(const uint64_t start) {
     }
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
-    if (status == 401 && attempt == 0 && Abs::refreshAccess()) continue;
+    if (status == 401 && attempt == 0 && absAuth_ && Abs::refreshAccess()) continue;
     if (status == 200) streamUnsupported_ = true;  // the whole file again: ranges only from now on
     INX_SERIAL.printf("[HTTPAUDIO] stream at %llu: HTTP %d, using range requests\n",
                       static_cast<unsigned long long>(start), status);
@@ -129,7 +136,7 @@ bool HttpAudioFile::readStream(Block& into, const size_t length) {
     if (!pace) continue;
     paced += static_cast<size_t>(n);
     // Wait until this block's paced bytes are due at the pace (in short steps: cancel stays quick).
-    const uint32_t dueMs = static_cast<uint32_t>(static_cast<uint64_t>(paced) * 1000 / STREAM_PACE_BYTES_PER_S);
+    const uint32_t dueMs = static_cast<uint32_t>(static_cast<uint64_t>(paced) * 1000 / paceBytesPerS_);
     while (!cancelled_ && millis() - startedMs < dueMs) {
       vTaskDelay(pdMS_TO_TICKS(std::min<uint32_t>(20, dueMs - (millis() - startedMs))));
     }
@@ -168,7 +175,7 @@ bool HttpAudioFile::fetchOnce(const uint64_t start, const size_t length, Block& 
            static_cast<unsigned long long>(start + length - 1));
   esp_http_client_set_header(client, "Range", range);
   esp_http_client_set_header(client, "User-Agent", "inx-pro/" INX_VERSION);
-  const std::string auth = Abs::authorization();
+  const std::string auth = absAuth_ ? Abs::authorization() : "";
   if (!auth.empty()) esp_http_client_set_header(client, "Authorization", auth.c_str());
 
   bool ok = false;
@@ -261,7 +268,7 @@ bool HttpAudioFile::fetch(const uint64_t index, Block& into) {
       into.index = index;
       return true;
     }
-    if (status == 401 && Abs::refreshAccess()) continue;  // new access token: retry at once
+    if (status == 401 && absAuth_ && Abs::refreshAccess()) continue;  // new access token: retry at once
     if (status == 401 || status == 403 || status == 404) break;
     vTaskDelay(pdMS_TO_TICKS(delayMs));
     delayMs *= 2;

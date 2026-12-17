@@ -40,7 +40,11 @@
 #include "audio/AudioSource.h"
 #include "audio/AudiobookIndex.h"
 #include "audio/HttpAudioFile.h"
+#include "audio/LiveHttpFile.h"
+#include "audio/Mp3StreamSource.h"
 #include "audio/TimeStretch.h"
+#include "plex/MusicLibrary.h"
+#include "plex/PlexClient.h"
 #include "util/SdIoMutex.h"
 
 namespace AudioPlayer {
@@ -232,6 +236,7 @@ struct FeedJob {
   uint32_t startMs = 0;
   uint8_t streamId = 0;
   uint32_t generation = 0;
+  uint32_t durationMs = 0;  ///< the track's, when known: paces the download by its bitrate
 };
 
 enum class FeedState : uint8_t { Idle, Running, Ended, Failed };
@@ -241,6 +246,7 @@ TaskHandle_t feedTask = nullptr;
 FeedJob pendingJob;
 bool jobPending = false;
 HttpAudioFile* activeFile = nullptr;
+LiveHttpFile* activeLive = nullptr;  // a converted stream being read (runLiveFeedJob())
 std::string feedError;
 std::atomic<uint8_t> feedStreamId{0};
 std::atomic<FeedState> feedState{FeedState::Idle};
@@ -273,6 +279,82 @@ std::unique_ptr<AudioSource> keptSource;
 HttpAudioFile* keptFile = nullptr;  // owned by keptSource
 std::string keptUrl;
 
+uint8_t feedChunk[DATA_CHUNK];  // the feeder task's read buffer (both job kinds; one runs at a time)
+
+/**
+ * A stream the server converts as it sends it (Plex's data saver, FLAC): no length, no ranges, so
+ * LiveHttpFile and Mp3StreamSource read it straight through. Its URL carries where to start
+ * ("{offset}", in whole seconds): a seek is a new request. Nothing is kept for the next job.
+ */
+void runLiveFeedJob(const FeedJob& job, const size_t mark) {
+  auto fail = [](const std::string& why) {
+    {
+      FeedGuard guard;
+      feedError = why;
+    }
+    feedState = FeedState::Failed;
+  };
+  keptSource.reset();
+  keptFile = nullptr;
+  const uint32_t startSec = job.startMs / 1000;
+  std::string url = job.url;
+  url.replace(mark, 8, std::to_string(startSec));
+  const uint32_t t0 = millis();
+  auto file = std::make_unique<LiveHttpFile>(url);
+  LiveHttpFile* raw = file.get();
+  {
+    FeedGuard guard;
+    activeLive = raw;
+  }
+  const auto done = [] {
+    FeedGuard guard;
+    activeLive = nullptr;
+  };
+  std::string error;
+  if (!raw->open(error)) {
+    done();
+    return fail(error);
+  }
+  Mp3StreamSource source(startSec * 1000, job.durationMs);
+  if (!source.open(std::move(file))) {
+    done();
+    return fail(source.error());
+  }
+  if (jobStale(job)) {
+    done();
+    return;
+  }
+  const uint32_t actual = startSec * 1000;
+  AudioModule::logf("Feed: converted stream at %lu s, first bytes in %lu ms", static_cast<unsigned long>(startSec),
+                    static_cast<unsigned long>(millis() - t0));
+  feedStartMs = actual;
+  feedStartKnown = true;
+  uint8_t start[5];
+  start[0] = static_cast<uint8_t>(source.codec());
+  std::memcpy(start + 1, &actual, sizeof(actual));
+  queue.push(RecordKind::Start, job.streamId, start, sizeof(start), job.generation);
+  for (;;) {
+    if (jobStale(job)) break;
+    if (queue.freeBytes() < sizeof(RecordHeader) + DATA_CHUNK + 16) {
+      vTaskDelay(pdMS_TO_TICKS(20));
+      continue;
+    }
+    const size_t n = source.read(feedChunk, sizeof(feedChunk));
+    if (n == 0) {
+      if (raw->failed()) {
+        fail(raw->lastError());
+      } else if (!raw->cancelled()) {
+        queue.push(RecordKind::End, job.streamId, nullptr, 0, job.generation);
+        feedState = FeedState::Ended;
+      }
+      break;
+    }
+    queue.push(RecordKind::Data, job.streamId, feedChunk, static_cast<uint16_t>(n), job.generation);
+    feedBytes += n;
+  }
+  done();
+}
+
 void runFeedJob(const FeedJob& job, bool& holdsWifi) {
   feedStreamId = job.streamId;
   feedStartKnown = false;
@@ -297,6 +379,8 @@ void runFeedJob(const FeedJob& job, bool& holdsWifi) {
     holdsWifi = true;
   }
   const uint32_t tWifi = millis();
+  const size_t liveMark = job.url.find("{offset}");
+  if (liveMark != std::string::npos) return runLiveFeedJob(job, liveMark);
   // The same track again (a skip, a seek): reuse the parsed source and its cached blocks, rather
   // than read the header and the MP4 tables over new connections, which took 15-20 s.
   std::unique_ptr<AudioSource> trackSource;
@@ -310,13 +394,16 @@ void runFeedJob(const FeedJob& job, bool& holdsWifi) {
   } else {
     keptSource.reset();
     keptFile = nullptr;
-    auto file = std::make_unique<HttpAudioFile>(Abs::url(job.url));
+    // A full URL (Plex: its token in the query) goes as it is, without the Audiobookshelf login.
+    const bool absolute = job.url.rfind("http", 0) == 0;
+    auto file = std::make_unique<HttpAudioFile>(absolute ? job.url : Abs::url(job.url), !absolute);
     raw = file.get();
     setActiveFile(raw);
     if (!raw->open(error)) {
       setActiveFile(nullptr);
       return fail(error);
     }
+    raw->paceFor(job.durationMs);
     trackSource = AudioSource::forName(job.name);
     if (!trackSource || !trackSource->open(std::move(file))) {
       setActiveFile(nullptr);
@@ -349,14 +436,13 @@ void runFeedJob(const FeedJob& job, bool& holdsWifi) {
   std::memcpy(start + 1, &actual, sizeof(actual));
   queue.push(RecordKind::Start, job.streamId, start, sizeof(start), job.generation);
 
-  static uint8_t chunk[DATA_CHUNK];  // this task only
   for (;;) {
     if (jobStale(job)) break;
     if (queue.freeBytes() < sizeof(RecordHeader) + DATA_CHUNK + 16) {
       vTaskDelay(pdMS_TO_TICKS(20));
       continue;
     }
-    const size_t n = trackSource->read(chunk, sizeof(chunk));
+    const size_t n = trackSource->read(feedChunk, sizeof(feedChunk));
     if (n == 0) {
       if (raw->failed()) {
         fail(raw->lastError());
@@ -366,7 +452,7 @@ void runFeedJob(const FeedJob& job, bool& holdsWifi) {
       }
       break;
     }
-    queue.push(RecordKind::Data, job.streamId, chunk, static_cast<uint16_t>(n), job.generation);
+    queue.push(RecordKind::Data, job.streamId, feedChunk, static_cast<uint16_t>(n), job.generation);
     feedBytes += n;
   }
   setActiveFile(nullptr);
@@ -403,6 +489,7 @@ void postFeedJob(const FeedJob& job) {
     pendingJob = job;
     jobPending = true;
     if (activeFile) activeFile->cancel();
+    if (activeLive) activeLive->cancel();
   }
   ensureNetworkTasks();
   if (feedTask) xTaskNotifyGive(feedTask);
@@ -412,6 +499,7 @@ void cancelFeed() {
   FeedGuard guard;
   jobPending = false;
   if (activeFile) activeFile->cancel();
+  if (activeLive) activeLive->cancel();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -675,6 +763,16 @@ bool paused = false;
 bool finished = false;
 bool remote = false;
 bool readAloud = false;  // the open book is a read-aloud EPUB's narration (openReadAloud())
+bool music = false;      // the open "book" is music from Plex (openPlex()): no recent list, no server sync
+uint8_t repeatMode = 0;  // music: 0 off, 1 the album or playlist, 2 the track (kept from album to album)
+// A streamed track's first seconds came slower than they played (a remote server warming up), so
+// it stuttered: music waits, held paused, for PREBUFFER_BYTES (2-6 s at 128-320 kbit/s) or at most
+// PREBUFFER_MAX_MS, then plays. Not audiobooks: at their bitrate it would delay every seek.
+constexpr uint32_t PREBUFFER_BYTES = 96 * 1024;
+constexpr uint32_t PREBUFFER_MAX_MS = 6000;
+bool prebuffering = false;
+uint32_t prebufferFrom = 0;  // feedBytes when it began
+uint32_t prebufferStartMs = 0;
 Book book;
 std::string progressKey;
 std::vector<TrackInfo> tracks;
@@ -1017,7 +1115,7 @@ void saveProgress() {
   flushListening();
   // The recent list (Audiobooks page, Home widget) keeps the book's place. A read-aloud book is an
   // EPUB: the reader keeps its place, and the Audiobooks page could not open it.
-  if (!readAloud) noteRecent(currentRecent());
+  if (!readAloud && !music) noteRecent(currentRecent());
   if (isAbsBook()) {
     const uint32_t now = bookMs();
     const uint32_t moved = now > lastPushedBookMs ? now - lastPushedBookMs : lastPushedBookMs - now;
@@ -1082,6 +1180,7 @@ void sendControl(const Type type, const void* payload = nullptr, const size_t le
 }
 
 void stopStream() {
+  prebuffering = false;
   queue.clear();
   if (remote) cancelFeed();
   if (streamActive) sendControl(Type::StreamStop, &streamId, 1);
@@ -1100,6 +1199,7 @@ bool openTrack(const int index) {
     return true;
   }
   const TrackInfo& info = tracks[index];
+  const uint32_t openStartMs = millis();
   auto next = AudioSource::forName(info.name);
   if (!next) {
     message = "Unsupported file: " + baseName(info.name);
@@ -1127,6 +1227,8 @@ bool openTrack(const int index) {
     coverPath = cacheEmbeddedCover(info.path, coverOffset, coverLength, coverPng);
   }
   source = std::move(next);
+  AudioModule::logf("Player: track %d/%d opened in %lu ms", index + 1, static_cast<int>(tracks.size()),
+                    static_cast<unsigned long>(millis() - openStartMs));
   return true;
 }
 
@@ -1149,6 +1251,7 @@ void startStream(uint32_t ms) {
     job.url = tracks[track].url;
     job.name = tracks[track].name;
     job.startMs = ms;
+    job.durationMs = tracks[track].durationMs;
     job.streamId = streamId;
     job.generation = queue.generation();
     postFeedJob(job);
@@ -1165,7 +1268,28 @@ void startStream(uint32_t ms) {
   streamStartMs = ms;
   positionMs = ms;
   streamActive = true;
-  sendControl(paused ? Type::Pause : Type::Resume);
+  prebuffering = remote && music;
+  if (prebuffering) {
+    prebufferFrom = feedBytes.load();
+    prebufferStartMs = millis();
+  }
+  sendControl(paused || prebuffering ? Type::Pause : Type::Resume);
+}
+
+/** Music's head start (see PREBUFFER_BYTES): plays once enough has come, or the wait is over. */
+void servicePrebuffer() {
+  if (!prebuffering) return;
+  // The feed's end or failure counts once it is this stream's (the last track's may linger).
+  const FeedState state = feedState;
+  const bool feedOver = feedStreamId == streamId && (state == FeedState::Ended || state == FeedState::Failed);
+  const bool enough = feedBytes.load() - prebufferFrom >= PREBUFFER_BYTES ||
+                      millis() - prebufferStartMs >= PREBUFFER_MAX_MS || feedOver || !streamActive;
+  if (!enough) return;
+  prebuffering = false;
+  if (streamActive && !paused) sendControl(Type::Resume);
+  AudioModule::logf("Player: playing after %lu ms, %lu KB ahead",
+                    static_cast<unsigned long>(millis() - prebufferStartMs),
+                    static_cast<unsigned long>((feedBytes.load() - prebufferFrom) / 1024));
 }
 
 /** The chapter playing at ms in the book, -1 before the first (or without chapters). */
@@ -1244,6 +1368,16 @@ void updateFromFeeder() {
 }
 
 void finishTrack() {
+  // Music on repeat: the same track again, or the album from its first track after the last.
+  if (music && repeatMode == 2) {
+    startStream(0);
+    return;
+  }
+  if (music && repeatMode == 1 && track + 1 >= static_cast<int>(tracks.size()) && openTrack(0)) {
+    startStream(0);
+    saveProgress();
+    return;
+  }
   if (track + 1 < static_cast<int>(tracks.size()) && openTrack(track + 1)) {
     startStream(0);
     saveProgress();
@@ -1483,6 +1617,7 @@ bool open(const Book& next, const bool startPaused) {
   book = next;
   remote = false;
   readAloud = false;
+  music = false;
   tracks.clear();
   bookChapters.clear();
   coverPath.clear();
@@ -1554,6 +1689,7 @@ bool openRemote(const Abs::ItemDetail& item) {
   book.absItemId = item.id;
   remote = true;
   readAloud = false;
+  music = false;
   tracks.clear();
   std::transform(item.tracks.begin(), item.tracks.end(), std::back_inserter(tracks), [](const Abs::Track& t) {
     return TrackInfo{"", t.contentUrl, t.filename, t.startOffsetMs, t.durationMs};
@@ -1571,6 +1707,87 @@ bool openRemote(const Abs::ItemDetail& item) {
   const bool started = startBook();
   if (started) noteRecent(currentRecent());
   return started;
+}
+
+bool openPlex(const std::string& key, const std::string& title, const std::string& artist,
+              const std::vector<Plex::Track>& list, const int first, const std::string& cover) {
+  stop();
+  wifiParked = false;
+  message.clear();
+  book = Book{};
+  book.title = title;
+  remote = true;
+  readAloud = false;
+  tracks.clear();
+  bookChapters.clear();
+  // The playable tracks, one after another; each is a chapter (the track list on Now Playing).
+  int start = 0;
+  uint32_t offset = 0;
+  for (int i = 0; i < static_cast<int>(list.size()); ++i) {
+    const Plex::Track& t = list[i];
+    if (!t.playable()) continue;
+    if (i == first) start = static_cast<int>(tracks.size());
+    tracks.push_back(TrackInfo{"", Plex::streamUrl(t), t.fileName(), offset, t.durationMs});
+    bookChapters.push_back(AudioChapter{offset, t.title});
+    offset += t.durationMs;
+  }
+  bookAuthor = artist;
+  coverPath = cover;
+  if (tracks.empty()) {
+    message = "No playable tracks";
+    return false;
+  }
+  music = true;
+  progressKey = "plex:" + key;
+  if (first < 0) return startBook();  // where it was left
+  Progress from;
+  from.track = start;
+  return startBook(&from);
+}
+
+bool openMusicFolder(const std::string& folder, const std::string& title, const std::string& artist, const int first) {
+  stop();
+  wifiParked = false;
+  message.clear();
+  book = Book{};
+  book.path = folder;
+  book.folder = true;
+  book.title = title;
+  remote = false;
+  readAloud = false;
+  tracks.clear();
+  bookChapters.clear();
+  // A Plex download lists its tracks with their lengths: a track list from the start. Files
+  // copied in play in name order; their lengths are known as each opens.
+  std::vector<MusicLibrary::Track> listed;
+  if (MusicLibrary::downloaded(folder, listed)) {
+    uint32_t offset = 0;
+    for (const MusicLibrary::Track& t : listed) {
+      const std::string path = folder + "/" + t.file;
+      tracks.push_back(TrackInfo{path, "", path, offset, t.durationMs});
+      bookChapters.push_back(AudioChapter{offset, t.title});
+      offset += t.durationMs;
+    }
+  } else {
+    std::vector<std::string> files;
+    {
+      SdIoMutex::Lock lock;
+      files = listAudioFiles(folder);
+    }
+    for (const std::string& file : files) tracks.push_back(TrackInfo{file, "", file, 0, 0});
+  }
+  bookAuthor = artist;
+  coverPath = folderCover(folder);
+  if (tracks.empty()) {
+    message = "No audio files";
+    return false;
+  }
+  music = true;
+  progressKey = "music:" + folder;
+  if (first < 0) return startBook();
+  Progress from;
+  from.track = std::min(first, static_cast<int>(tracks.size()) - 1);
+  return startBook(&from);
 }
 
 bool openReadAloud(const std::string& epubPath, const std::string& title, const std::vector<ReadAloudTrack>& files,
@@ -1596,6 +1813,7 @@ bool openReadAloud(const std::string& epubPath, const std::string& title, const 
   if (tracks.empty()) {
     message = "No narration";
     readAloud = false;
+    music = false;
     return false;
   }
   progressKey = std::string(READ_ALOUD_KEY_PREFIX) + epubPath;
@@ -1626,6 +1844,7 @@ void stop() {
   isOpen = false;
   remote = false;
   readAloud = false;
+  music = false;
 }
 
 void togglePause() {
@@ -1647,7 +1866,7 @@ void togglePause() {
     startStream(positionMs);
     return;
   }
-  sendControl(paused ? Type::Pause : Type::Resume);
+  if (paused || !prebuffering) sendControl(paused ? Type::Pause : Type::Resume);  // else it plays once ready
   if (paused) {
     pausedAtMs = millis();
     saveProgress();
@@ -1696,6 +1915,8 @@ void skip(const int32_t deltaMs) {
   }
   startStream(static_cast<uint32_t>(std::max<int64_t>(0, target)));
 }
+
+void cycleRepeat() { repeatMode = static_cast<uint8_t>((repeatMode + 1) % 3); }
 
 void nextTrack() {
   if (!isOpen || track + 1 >= static_cast<int>(tracks.size())) return;
@@ -1863,6 +2084,8 @@ View view() {
   v.paused = paused;
   v.finished = finished;
   v.remote = remote;
+  v.music = isOpen && music;
+  v.repeat = repeatMode;
   v.waitingForModule = isOpen && !AudioOutput::ready();
   v.title = book.title;
   v.trackName = isOpen && track < static_cast<int>(tracks.size()) ? baseName(tracks[track].name) : "";
@@ -1890,7 +2113,7 @@ View view() {
   v.sleepAtChapterEnd = sleepChapterEnd;
   v.sleepRemainingMs = sleepTimed ? sleepLeftMs : 0;
   v.speedAvailable = isOpen && !readAloud && AudioOutput::headphones();
-  v.bookmarksAvailable = isOpen && !readAloud;
+  v.bookmarksAvailable = isOpen && !readAloud && !music;
   v.bookmarksVersion = marksVersion;
   const AudioLink::ModuleStatus module = AudioOutput::status();
   if (module.valid) {
@@ -2034,6 +2257,7 @@ void service() {
   updateFromModule();
   countListening();
   refill();
+  servicePrebuffer();
   applySyncResult();
   applyMarksResult();
   if (!paused && streamActive && millis() - lastSaveMs >= SAVE_INTERVAL_MS) saveProgress();

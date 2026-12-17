@@ -31,6 +31,11 @@ ICONS = [
     ("PlayerMore", 0xE5D4, "more_vert: the menu"),
     ("PlayerLock", 0xE897, "lock: listening mode"),
     ("PlayerSleep", 0xEF44, "bedtime: the sleep timer"),
+    ("PlayerRepeat", 0xE040, "repeat: music, repeat off"),
+    ("PlayerRepeatOn", 0xE9D6, "repeat_on: music, repeat the album or playlist"),
+    ("PlayerRepeatOneOn", 0xE9D7, "repeat_one_on: music, repeat the track"),
+    ("PlayerShuffle", 0xE043, "shuffle: music, shuffle off"),
+    ("PlayerShuffleOn", 0xE9E1, "shuffle_on: music, shuffle"),
 ]
 
 

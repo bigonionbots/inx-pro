@@ -35,7 +35,9 @@ struct esp_http_client;
 
 class HttpAudioFile final : public AudioFile {
  public:
-  explicit HttpAudioFile(std::string url);
+  /** `absAuth`: send the Audiobookshelf login (and renew it on a 401); off for other servers (Plex's
+   *  URLs carry their own token), which must never see it. */
+  explicit HttpAudioFile(std::string url, bool absAuth = true);
   ~HttpAudioFile() override;
 
   /** Fetches the first block, which also yields the file size. */
@@ -57,6 +59,11 @@ class HttpAudioFile final : public AudioFile {
   void disconnect() { closeStream(); }
   /** cancel() was called (reads that gave up then count as failed() too). */
   bool cancelled() const { return cancelled_; }
+  /**
+   * The file's own bitrate (its size over `durationMs`) sets the pace: three times it, at least the
+   * default (an audiobook's). Music at 320 kbit/s needs ~40 KB/s, at the default's very edge.
+   */
+  void paceFor(uint32_t durationMs);
   const std::string& lastError() const { return lastError_; }
 
   bool seekSet(uint64_t position) override;
@@ -92,6 +99,8 @@ class HttpAudioFile final : public AudioFile {
   void closeStream();
 
   std::string url_;
+  bool absAuth_ = true;
+  uint32_t paceBytesPerS_;
   uint64_t size_ = 0;
   uint64_t position_ = 0;
   uint32_t useCounter_ = 0;
