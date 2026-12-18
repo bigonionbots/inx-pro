@@ -29,6 +29,7 @@
 #include "../system/LanguageManager.h"
 #include "../system/PluginManager.h"
 #include "../util/SdIoMutex.h"
+#include <esp_heap_caps.h>
 #if INX_HAS_AUDIO_MODULE
 #include "system/AudioPlayer.h"
 #include "system/ListeningLog.h"
@@ -72,8 +73,29 @@ extern GfxRenderer& render;
 
 namespace {
 
-
-
+/**
+ * Sends a file's contents and gives up on the first write that does not go through.
+ * NetworkClient::write(Stream&) ignores short writes and keeps going: with a client that stopped
+ * acknowledging (it left the hotspot, or the reader ran out of network buffers) each 1360-byte
+ * chunk waited 10 s, so a cover held the main loop, and the whole reader, for many minutes.
+ */
+size_t streamFileToClient(WiFiClient& client, FsFile& file) {
+  uint8_t buffer[1360];
+  size_t sent = 0;
+  while (client.connected()) {
+    const int read = file.read(buffer, sizeof(buffer));
+    if (read <= 0) break;
+    const size_t written = client.write(buffer, static_cast<size_t>(read));
+    sent += written;
+    if (written < static_cast<size_t>(read)) {
+      INX_SERIAL.printf("[%lu] [WEB] client stalled after %u bytes, dropping it\n", millis(),
+                        static_cast<unsigned>(sent));
+      client.stop();
+      break;
+    }
+  }
+  return sent;
+}
 
 class LocalHttpServer final : public WebServer {
  public:
@@ -503,7 +525,7 @@ void sendIdentityImage(WebServer* server, const char* path, const char* contentT
   server->sendHeader("Cache-Control", "no-store");
   server->send(200, contentType, "");
   WiFiClient client = server->client();
-  client.write(file);
+  streamFileToClient(client, file);
   file.close();
 }
 
@@ -765,7 +787,9 @@ void LocalServer::handleClient() {
   }
 
   if (millis() - lastDebugPrint > 10000) {
-    INX_SERIAL.printf("[%lu] [WEB] handleClient active, server running on port %d\n", millis(), port);
+    INX_SERIAL.printf("[%lu] [WEB] handleClient active, server running on port %d (internal RAM %u free, largest %u)\n",
+                      millis(), port, static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                      static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
     lastDebugPrint = millis();
   }
 
@@ -1569,7 +1593,7 @@ void LocalServer::handleDownload() const {
   server->send(200, contentType.c_str(), "");
 
   WiFiClient client = server->client();
-  client.write(file);
+  streamFileToClient(client, file);
   file.close();
 }
 
