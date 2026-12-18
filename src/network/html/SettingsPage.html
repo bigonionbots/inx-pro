@@ -125,6 +125,18 @@
         <div class="setting-item"><span class="setting-label">KOReader Sync</span><div class="setting-control"><a class="nav-btn" href="#koreaderSettings">Configure below</a></div></div>
       </section>
 
+      <section id="voiceSettings" class="settings-section" hidden>
+        <div class="section-header"><h2>Voice transcription</h2></div>
+        <p class="hint">When you tap Transcribe note, the reader sends the recording to the selected provider.</p>
+        <div class="setting-item"><label for="voiceProvider">Provider</label><div class="setting-control"><select id="voiceProvider" onchange="showVoiceProvider()"><option value="gemini">Gemini</option><option value="ollama">Local Ollama</option></select></div></div>
+        <div id="ollamaSettings" hidden>
+          <div class="setting-item"><label for="voiceServer">Server URL</label><div class="setting-control"><input id="voiceServer" type="text" maxlength="255" placeholder="http://192.168.1.10:11434"></div></div>
+          <div class="setting-item"><label for="voiceModel">Local audio model</label><div class="setting-control"><input id="voiceModel" type="text" maxlength="128" placeholder="gemma4:e2b"></div></div>
+          <p class="hint">Use a trusted LAN and a server with /v1/audio/transcriptions. HTTP sends unencrypted audio. There is no Gemini fallback.</p>
+        </div>
+        <div id="voiceGemini" class="setting-item"><label for="voiceKey">Gemini API key</label><div class="setting-control"><input id="voiceKey" type="password" autocomplete="off" maxlength="512" placeholder="Leave blank to keep key"></div></div>
+      </section>
+
       <section id="koreaderSettings" class="settings-section">
         <div class="section-header"><h2>KOReader Sync</h2></div>
         <div class="setting-item"><span class="setting-label">Username</span><div class="setting-control"><input id="koreaderUsername" type="text" placeholder="Username"></div></div>
@@ -232,12 +244,51 @@
       document.getElementById('flickSensitivitySetting').hidden = !flickAvailable;
       document.getElementById('clockSettingsSection').hidden = !settingsData.clockAvailable;
     }
+    let voiceChanged = false;
+    const voiceField = id => document.getElementById(id);
+    function showVoiceProvider() {
+      const local = voiceField('voiceProvider').value === 'ollama';
+      voiceField('ollamaSettings').hidden = !local;
+      voiceField('voiceGemini').style.display = local ? 'none' : '';
+    }
+    async function loadVoiceSettings() {
+      const response = await fetch('/api/transcription');
+      if (response.status === 404) return;
+      voiceField('voiceSettings').hidden = false;
+      voiceField('voiceSettings').oninput = () => { voiceChanged = true; };
+      if (!response.ok) {
+        voiceField('voiceProvider').selectedIndex = -1;
+        showToast('Choose a transcription provider to repair settings', true);
+        return;
+      }
+      const data = await response.json();
+      voiceField('voiceProvider').value = data.provider;
+      voiceField('voiceServer').value = data.server;
+      voiceField('voiceModel').value = data.model;
+      showVoiceProvider();
+    }
+    async function saveVoiceSettings() {
+      if (!voiceChanged) return true;
+      const provider = voiceField('voiceProvider').value;
+      const key = voiceField('voiceKey');
+      const post = (path, data) => fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+      try {
+        if (provider === 'gemini' && key.value.trim()) {
+          if (!(await post('/api/gemini', {apiKey: key.value.trim()})).ok) throw new Error('Could not save Gemini key');
+          key.value = '';
+        }
+        const response = await post('/api/transcription', {provider, server: voiceField('voiceServer').value.trim(), model: voiceField('voiceModel').value.trim()});
+        if (!response.ok) throw new Error(await response.text());
+        voiceChanged = false;
+        return true;
+      } catch (error) { showToast(error.message, true); return false; }
+    }
     async function loadSettings() {
       try {
         const response = await fetch('/api/settings');
         settingsData = await response.json();
         populateSettings();
-        await Promise.all([loadWifiNetworks(), loadOpdsServers(), loadKOReaderSettings()]);
+        await Promise.all([loadWifiNetworks(), loadOpdsServers(), loadKOReaderSettings(), loadVoiceSettings()]);
       } catch (error) { showToast('Failed to load settings', true); }
     }
     async function saveSetting(key, value) {
@@ -251,6 +302,7 @@
       } catch (_) { return false; }
     }
     async function saveAllSettings() {
+      if (!await saveVoiceSettings()) return;
       const changes = Object.entries(pendingChanges);
       let saved = 0;
       for (const [key, value] of changes) if (await saveSetting(key, value)) saved++;

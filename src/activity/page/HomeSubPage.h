@@ -80,6 +80,7 @@ class HomeSubPage final : public SubPage {
   bool descriptionInput();
   bool showsRefreshAction() const;
 
+  std::string transcriptionError_;
   bool transcriptionPending_ = false;
   uint32_t transcriptionLastRefreshMs_ = 0;
   uint8_t transcriptionDots_ = 1;

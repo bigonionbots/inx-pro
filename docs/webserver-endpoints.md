@@ -155,6 +155,18 @@ curl http://xteink.local/api/recent-listened
 
 ---
 
+### GET and POST `/api/transcription`
+
+GET returns the current voice transcription settings. POST replaces the settings on the SD card.
+Send JSON such as `{"provider":"ollama","server":"http://192.168.1.10:11434","model":"gemma4:e2b"}`.
+Use the base URL without a path. The reader appends `/v1/audio/transcriptions` and sends the WAV
+as multipart form data with fields `file` and `model` when the user requests transcription.
+Send `{"provider":"gemini"}` to select Gemini. Invalid settings return HTTP 400.
+
+GET `/api/gemini` reports key status and the last four characters. POST `{"apiKey":"..."}`
+to that endpoint to set the key, or use DELETE to remove it. These requests leave provider
+selection unchanged.
+
 ### GET `/api/settings` - Device Settings
 
 Returns the current web-editable device settings.

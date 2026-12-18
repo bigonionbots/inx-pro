@@ -39,7 +39,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 
+#include "MetalioMicrophone.h"
 #include "system/AudioModule.h"
 #include "system/metalio/MetalioHeadphones.h"
 
@@ -61,6 +63,8 @@ std::atomic<uint32_t> rate{0};
 std::atomic<int32_t> gain{0};  // Q16, 65536 = full scale
 std::atomic<bool> paused{false};
 Counters g_counters;
+std::mutex routeLock;
+bool capturing = false;
 
 SemaphoreHandle_t ringLock = nullptr;  // guards the ring (indexes and contents); never held across I2S waits
 SemaphoreHandle_t i2sLock = nullptr;   // held by the feeder while it writes I2S, and by streamStop()
@@ -86,11 +90,11 @@ void chipTask(void*) {
     if (!ok) vTaskDelay(pdMS_TO_TICKS(1000));
   }
   if (ok) {
-    g_state.store(State::Ready);
     ++connects;
     AudioModule::logf("Audio chip: speaker mode, %lu Hz", static_cast<unsigned long>(CHIP_RATE));
     // The I2S DMA buffers come from internal RAM, which Wi-Fi takes when it starts: reserve them now.
     if (metalio_audio::startI2s(CHIP_RATE)) metalio_audio::stopI2s();
+    g_state.store(State::Ready);
     MetalioHeadphones::run();  // owns the chip from here: speaker or Bluetooth headphones
   }
   g_state.store(State::Failed);
@@ -248,7 +252,29 @@ uint32_t connectCounter() { return connects.load(); }
 
 uint32_t bestRate(uint32_t) { return isConnected() ? CHIP_RATE : 0; }
 
+bool MetalioMicrophone::begin(uint32_t sampleRate) {
+  std::lock_guard<std::mutex> guard(routeLock);
+  if (sampleRate != CHIP_RATE || !isConnected() || rate.load() || capturing || !MetalioHeadphones::speakerRoute() ||
+      MetalioHeadphones::holdOutput())
+    return false;
+  capturing = metalio_audio::enableInput();
+  return capturing;
+}
+
+int MetalioMicrophone::read(int16_t* samples, size_t count, uint32_t timeoutMs) {
+  if (!MetalioHeadphones::speakerRoute() || MetalioHeadphones::holdOutput()) return -1;
+  return metalio_audio::readInput(samples, count, timeoutMs);
+}
+
+void MetalioMicrophone::end() {
+  std::lock_guard<std::mutex> guard(routeLock);
+  if (capturing) metalio_audio::disableInput();
+  capturing = false;
+}
+
 bool streamStart(const uint32_t requested) {
+  std::lock_guard<std::mutex> guard(routeLock);
+  if (capturing) return false;
   if (!isConnected() || requested != CHIP_RATE || !ring) return false;
   if (rate.load() == CHIP_RATE) return true;
   // A failed start (no internal RAM for the DMA) is retried at most every second, not on every
@@ -291,6 +317,7 @@ size_t streamWrite(const int16_t* frames, const size_t count, const uint32_t tim
 }
 
 void streamStop() {
+  std::lock_guard<std::mutex> guard(routeLock);
   flush();
   if (rate.exchange(0) == 0) return;
   xSemaphoreTake(i2sLock, portMAX_DELAY);  // the feeder writes I2S only while holding it

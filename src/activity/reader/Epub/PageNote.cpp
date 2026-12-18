@@ -17,7 +17,7 @@
 #include "EpubAnnotationStorage.h"
 #include "EpubAnnotations.h"
 #include "GeminiTranscription.h"
-#if FREEINK_CAP_MIC
+#if FREEINK_CAP_MIC || INX_AUDIO_OUTPUT_BH1098
 #include "VoiceNoteActivity.h"
 #endif
 #include "activity/page/components/global/Button.h"
@@ -54,23 +54,24 @@ void pageNotePopupBounds(const GfxRenderer& renderer, int& x, int& y, int& width
 }
 }
 
-void EpubActivity::startVoiceNoteForPage() {
-#if !FREEINK_CAP_MIC
+void EpubActivity::typePageNote() {
   enterNewActivity(new KeyboardEntryActivity(
       renderer, mappedInput, "Add note", "", 10, 256, false,
       [this](const std::string& note) {
-        exitActivity();
         if (!note.empty()) {
           savePageNoteText(note);
         }
         updateRequired = true;
+        exitActivity();
       },
       [this]() {
-        exitActivity();
         updateRequired = true;
+        exitActivity();
       }));
-  return;
-#else
+}
+
+void EpubActivity::startVoiceNoteForPage() {
+#if FREEINK_CAP_MIC || INX_AUDIO_OUTPUT_BH1098
   if (!epub || !section) {
     return;
   }
@@ -91,7 +92,10 @@ void EpubActivity::startVoiceNoteForPage() {
         pageNoteVoicePath_.clear();
         pageNoteVoiceSuccess_ = false;
         pageNoteVoiceCompletionPending_ = true;
-      }));
+      },
+      [this] { typePageNote(); }));
+#else
+  typePageNote();
 #endif
 }
 
@@ -226,6 +230,7 @@ bool EpubActivity::handlePageNoteTouch() {
     return false;
   }
 
+  pageNoteTranscriptionError_.clear();
   pageNoteRecord_ = *currentPageNote();
   pageNoteCachePath_ = epub->getCachePath();
   pageNotePopupOpen_ = true;
@@ -240,7 +245,10 @@ void EpubActivity::startPageNoteTranscription() {
   if (pageNoteTranscriptionPending_ || pageNoteRecord_.noteAudioPath.empty()) {
     return;
   }
+  pageNoteTranscriptionError_.clear();
   if (!GeminiTranscription::start(pageNoteRecord_.noteAudioPath)) {
+    pageNoteTranscriptionError_ = "Could not start transcription";
+    renderPageNotePopup();
     return;
   }
   pageNoteTranscriptionPending_ = true;
@@ -261,10 +269,13 @@ void EpubActivity::pollPageNoteTranscription() {
   }
 
   pageNoteTranscriptionPending_ = false;
+  pageNoteTranscriptionError_ = result.error;
   if (result.success && !result.transcript.empty()) {
     EpubAnnotationRecord updated = pageNoteRecord_;
     updated.note = result.transcript;
+    pageNoteTranscriptionError_ = "Could not save transcript";
     if (EpubAnnotationStorage::update(pageNoteCachePath_, pageNoteRecord_, updated)) {
+      pageNoteTranscriptionError_.clear();
       pageNoteRecord_ = updated;
       if (section) {
         annUi_.annotations().clearSession();
@@ -321,6 +332,10 @@ void EpubActivity::renderPageNotePopup() {
       textY += lineHeight + 5;
     }
   } else {
+    if (!pageNoteTranscriptionError_.empty()) {
+      const auto message = renderer.text.truncate(font, pageNoteTranscriptionError_.c_str(), textWidth);
+      renderer.text.render(font, popupX + padding, popupY + 64, message.c_str());
+    }
     const char* label = "Transcribe note";
     const int buttonWidth = Button::width(renderer, label, font);
     constexpr int popupRightPadding = 20;

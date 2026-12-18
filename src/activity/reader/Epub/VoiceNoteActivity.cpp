@@ -2,15 +2,17 @@
 
 #include <Arduino.h>
 #include <BoardConfig.h>
-#include <SDCardManager.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
+#include <SDCardManager.h>
 
 #include <algorithm>
 #include <cstring>
 
 #include "images/MicOn.h"
+#include "system/Fonts.h"
 #include "system/MappedInputManager.h"
+#include "util/SdIoMutex.h"
 
 namespace {
 constexpr uint32_t kSampleRate = 16000;
@@ -47,7 +49,7 @@ void putLe32(uint8_t* p, uint32_t v) {
   p[3] = static_cast<uint8_t>(v >> 24);
 }
 
-void writeWavHeader(FsFile& file, uint32_t dataBytes) {
+bool writeWavHeader(FsFile& file, uint32_t dataBytes) {
   uint8_t h[44] = {};
   memcpy(h + 0, "RIFF", 4);
   putLe32(h + 4, 36u + dataBytes);
@@ -61,16 +63,16 @@ void writeWavHeader(FsFile& file, uint32_t dataBytes) {
   putLe16(h + 34, 16);
   memcpy(h + 36, "data", 4);
   putLe32(h + 40, dataBytes);
-  file.seek(0);
-  file.write(h, sizeof(h));
+  return file.seek(0) && file.write(h, sizeof(h)) == sizeof(h);
 }
 
 void correctDcOffset(int16_t* samples, size_t sampleCount, int32_t& previousInput, int32_t& previousOutput) {
   constexpr int dcFilterShift = 10;
   for (size_t index = 0; index < sampleCount; ++index) {
     const int32_t input = static_cast<int32_t>(samples[index]) << 16;
-    const int32_t output = input - previousInput +
-                           (previousOutput - (previousOutput >> dcFilterShift));
+    const int32_t output = std::clamp<int64_t>(
+        static_cast<int64_t>(input) - previousInput + previousOutput - (previousOutput >> dcFilterShift), INT32_MIN,
+        INT32_MAX);
     previousInput = input;
     previousOutput = output;
     const int32_t pcm = output >> 16;
@@ -82,30 +84,42 @@ void correctDcOffset(int16_t* samples, size_t sampleCount, int32_t& previousInpu
 VoiceNoteActivity::VoiceNoteActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                      std::string outputDirectory,
                                      std::function<void(const std::string&, bool)> onComplete,
-                                     std::function<void()> onCancel)
+                                     std::function<void()> onCancel, std::function<void()> onType)
     : Activity("VoiceNote", renderer, mappedInput),
       outputDirectory_(std::move(outputDirectory)),
       onComplete_(std::move(onComplete)),
-      onCancel_(std::move(onCancel)) {}
+      onCancel_(std::move(onCancel)),
+      onType_(std::move(onType)) {}
 
 VoiceNoteActivity::~VoiceNoteActivity() { stopCapture(false); }
 
 void VoiceNoteActivity::onEnter() {
   Activity::onEnter();
-  SdMan.mkdir(outputDirectory_.c_str());
-  audioPath_ = outputDirectory_ + "/voice_" + std::to_string(millis()) + ".wav";
-
-  FsFile* file = new FsFile();
-  if (!SdMan.openFileForWrite("VOICE", audioPath_.c_str(), *file)) {
-    delete file;
-    audioPath_.clear();
-    render();
-    return;
-  }
-  uint8_t zeroHeader[44] = {};
-  file->write(zeroHeader, sizeof(zeroHeader));
-  outputFile_ = file;
   render();
+}
+
+bool VoiceNoteActivity::saveRecording() {
+  SdIoMutex::Lock sd;
+  if (!captureBuffer_ || !audioBytes_ || !SdMan.ensureDirectoryExists(outputDirectory_.c_str())) return false;
+  // Never truncate an existing note if the uptime repeats after reboot.
+  uint32_t id = millis();
+  do {
+    audioPath_ = outputDirectory_ + "/voice_" + std::to_string(id++) + ".wav";
+  } while (SdMan.exists(audioPath_.c_str()));
+
+  FsFile file;
+  if (!SdMan.openFileForWrite("VOICE", audioPath_.c_str(), file)) return false;
+  const size_t bytes = audioBytes_.load();
+  bool ok = writeWavHeader(file, bytes);
+  size_t written = 0;
+  while (ok && written < bytes) {
+    const size_t chunk = std::min<size_t>(32 * 1024, bytes - written);
+    ok = file.write(captureBuffer_ + written, chunk) == chunk;
+    written += chunk;
+  }
+  if (!file.close()) ok = false;
+  if (!ok) SdMan.remove(audioPath_.c_str());
+  return ok;
 }
 
 void VoiceNoteActivity::onExit() {
@@ -115,8 +129,6 @@ void VoiceNoteActivity::onExit() {
 
 bool VoiceNoteActivity::startCapture() {
   if (recording_) return true;
-  auto* file = static_cast<FsFile*>(outputFile_);
-  if (!file) return false;
 
   if (!captureBuffer_) {
     captureBuffer_ = static_cast<uint8_t*>(ps_malloc(kMaxRecordingBytes));
@@ -140,7 +152,6 @@ bool VoiceNoteActivity::startCapture() {
   captureError_ = false;
   captureLimitReached_ = false;
   captureTaskDone_ = false;
-  file->seek(44);
   recording_ = true;
   if (xTaskCreatePinnedToCore(captureTaskEntry, "voice_capture", kCaptureTaskStackWords, this, 2, &captureTask_, 1) !=
       pdPASS) {
@@ -158,14 +169,21 @@ void VoiceNoteActivity::captureTaskEntry(void* context) {
   auto* activity = static_cast<VoiceNoteActivity*>(context);
   int16_t samples[kReadSamples];
   uint32_t blockCount = 0;
+  uint32_t lastSample = millis();
   int32_t previousInput = 0;
   int32_t previousOutput = 0;
 
   while (activity->recording_ && activity->audioBytes_ < kMaxRecordingBytes) {
     const int samplesRead = activity->microphone_.read(samples, kReadSamples, 100);
     if (samplesRead <= 0) {
+      if (samplesRead < 0 || millis() - lastSample > 1500) {
+        activity->captureError_ = true;
+        break;
+      }
+      vTaskDelay(1);
       continue;
     }
+    lastSample = millis();
     const size_t bytesRead = static_cast<size_t>(samplesRead) * sizeof(int16_t);
 
     correctDcOffset(samples, bytesRead / sizeof(int16_t), previousInput, previousOutput);
@@ -215,34 +233,7 @@ void VoiceNoteActivity::stopCapture(const bool keepFile) {
     microphone_.end();
     micStarted_ = false;
   }
-  auto* file = static_cast<FsFile*>(outputFile_);
-  if (!file) {
-    if (captureBuffer_) {
-      free(captureBuffer_);
-      captureBuffer_ = nullptr;
-    }
-    return;
-  }
-  if (keepFile) {
-    file->seek(44);
-    constexpr size_t kWriteChunk = 32 * 1024;
-    size_t written = 0;
-    while (written < audioBytes_) {
-      const size_t chunk = std::min(kWriteChunk, static_cast<size_t>(audioBytes_ - written));
-      if (!captureBuffer_ || file->write(captureBuffer_ + written, chunk) != chunk) {
-        captureError_ = true;
-        break;
-      }
-      written += chunk;
-    }
-    writeWavHeader(*file, audioBytes_);
-    file->close();
-  } else {
-    file->close();
-    if (!audioPath_.empty()) SdMan.remove(audioPath_.c_str());
-  }
-  delete file;
-  outputFile_ = nullptr;
+  if (keepFile && !captureError_ && !saveRecording()) captureError_ = true;
   if (captureBuffer_) {
     free(captureBuffer_);
     captureBuffer_ = nullptr;
@@ -252,12 +243,15 @@ void VoiceNoteActivity::stopCapture(const bool keepFile) {
 void VoiceNoteActivity::finish(const bool success) {
   if (complete_) return;
   stopCapture(success);
-  succeeded_ = success && !audioPath_.empty();
+  succeeded_ = success && !captureError_ && !audioPath_.empty();
   complete_ = true;
   if (succeeded_) {
-    if (onComplete_) onComplete_(audioPath_, true);
+    auto done = std::move(onComplete_);
+    const std::string path = audioPath_;
+    if (done) done(path, true);
   } else if (onCancel_) {
-    onCancel_();
+    auto cancel = std::move(onCancel_);
+    cancel();
   }
 }
 
@@ -279,6 +273,18 @@ void VoiceNoteActivity::loop() {
   if (mappedInput.hasTouch() && mappedInput.wasTouchTapInScreen(renderer, nx, ny)) {
     const int x = static_cast<int>(nx * renderer.getScreenWidth());
     const int y = static_cast<int>(ny * renderer.getScreenHeight());
+    // The label under the button: "Tap to save" while recording, else "Type a note" (if offered).
+    if ((recording_ || onType_) && std::abs(x - recordButtonCenterX(renderer)) < 130 &&
+        std::abs(y - recordButtonCenterY(renderer) - 154) < 36) {
+      if (recording_) {
+        finish(audioBytes_ > 0);
+        return;
+      }
+      auto type = std::move(onType_);
+      stopCapture(false);
+      type();  // replaces this activity: touch no members after it
+      return;
+    }
     if (isRecordButtonTap(renderer, x, y)) {
       tapped = true;
     } else {
@@ -293,20 +299,38 @@ void VoiceNoteActivity::loop() {
   }
   if (tapped) {
     if (!recording_) {
-      startCapture();
+      unavailable_ = !startCapture();
       render();
     } else {
       finish(audioBytes_ > 0);
+      return;
     }
   }
-  if (millis() - lastRenderMs_ > 250) render();
+#if !INX_AUDIO_OUTPUT_BH1098
+  if (recording_ && millis() - lastRenderMs_ > 250) render();
+#endif
 }
 
-void VoiceNoteActivity::render() const {
+void VoiceNoteActivity::render() {
+  lastRenderMs_ = millis();
   renderer.syncWriteBufferFromActive();
   const int centerX = recordButtonCenterX(renderer);
   const int centerY = recordButtonCenterY(renderer);
 
+  const int font = systemFontId();
+  const auto label = [&](int y, const char* text) {
+    renderer.text.renderUntranslated(font, centerX - renderer.text.getUntranslatedWidth(font, text) / 2, y, text);
+  };
+  renderer.rectangle.fill(centerX - 230, centerY - 185, 460, 380, false);
+  if (unavailable_) {
+#if INX_AUDIO_OUTPUT_BH1098
+    label(centerY - 155, "Stop playback and use speaker mode");
+#else
+    label(centerY - 155, "Recorder unavailable");
+#endif
+  }
+  if (!recording_ && onType_) label(centerY + 135, "Type a note");
+  if (recording_) label(centerY + 135, "Tap to save");
   renderer.circle.render(centerX, centerY, kRecordButtonRadius, true);
   if (!recording_) {
     renderer.bitmap.iconScaled(MicOn, centerX - kMicIconWidth / 2, centerY - kMicIconHeight / 2, 108, 112,

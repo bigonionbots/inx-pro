@@ -212,6 +212,8 @@ class EpubActivity final : public ActivityWithSubactivity {
                                   bool attachToHighlight = false);
   void restoreWordSelectionAfterNote();
   void startVoiceNoteForPage();
+  void typePageNote();
+  void typeSelectionNote(const std::string& selectedText, uint16_t wordLo, uint16_t wordHi, bool attachToHighlight);
   void closeWordSelection();
   void renderWordSelection();
   void drawWordSelectionRange();
@@ -337,6 +339,7 @@ class EpubActivity final : public ActivityWithSubactivity {
   bool wordSelectionDraggingOnWord_ = false;
   std::vector<PageWordHit> touchWords_;
   bool pageNotePopupOpen_ = false;
+  std::string pageNoteTranscriptionError_;
   bool pageNoteTranscriptionPending_ = false;
   uint32_t pageNoteLastRefreshMs_ = 0;
   uint8_t pageNoteDots_ = 1;

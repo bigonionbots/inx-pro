@@ -7,6 +7,7 @@ branch and comes as preview builds.
 - [What works](#what-works)
 - [Installing a preview build](#installing-a-preview-build)
 - [Buttons and gestures](#buttons-and-gestures)
+- [Voice notes](#voice-notes)
 - [Audiobooks](#audiobooks)
 - [Read-along books](#read-along-books)
 - [Games](#games)
@@ -31,7 +32,8 @@ branch and comes as preview builds.
 | Read-along EPUBs (narration with the text following it) | Works |
 | Games: Sudoku, Pattern, Keen | Works |
 | Bluetooth page turners (BLE HID) | Built in, **not tested** on a real remote |
-| 4G modem, camera, microphone | Not supported |
+| EPUB voice notes (onboard microphone) | Experimental |
+| 4G modem, camera | Not supported |
 | Light sleep | Not supported (deep sleep is) |
 
 ## Installing a preview build
@@ -69,6 +71,25 @@ upstream project's releases, which have no Metalio build.
 | Hold **volume down + AI button** for 1 s | Unlock listening mode |
 | Hold **volume up**, then press the **AI button** | Screenshot to `/screenshots` (also `http://<device>/api/screenshot` from the web dashboard) |
 | AI button held while plugging USB in | Download mode, for flashing |
+
+## Voice notes
+
+Stop audiobook playback and select speaker output. Select one word for **Page note** or multiple words for **Add note**. Tap the
+microphone to record and tap again to save. A recording stops automatically after 60 seconds.
+**Type a note** opens the keyboard instead. The reader writes 16 kHz mono PCM WAV files in the
+book cache's `voice` folder. Bluetooth microphone capture is unavailable.
+
+In the web dashboard, open **Settings → Voice transcription** and choose a provider, then
+**Save All**. Gemini is the default and uses the existing key. To use Ollama, install a local
+audio model such as [gemma4:e2b](https://ollama.com/library/gemma4:e2b) with
+`ollama pull gemma4:e2b`. Use an Ollama server with the
+[transcription endpoint](https://github.com/ollama/ollama/blob/main/server/transcription.go).
+Enter the server's LAN address, for example `http://192.168.1.10:11434`, and the installed model
+name. The reader needs Wi-Fi access to that address. Use a trusted network because HTTP sends
+unencrypted audio. Keep the server and model local for offline operation.
+
+Open the page note or go to Highlights and tap **Transcribe note**. Only this action sends the
+recording. An Ollama error leaves the WAV available for retry and never triggers a Gemini upload.
 
 ## Audiobooks
 

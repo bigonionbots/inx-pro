@@ -9,7 +9,9 @@
 #include <HardwareSerial.h>
 #include <MetalioEInk4PlusBoard.h>
 #include <driver/i2s_std.h>
+#include <esp_heap_caps.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -28,7 +30,8 @@ constexpr gpio_num_t kDin = GPIO_NUM_45;
 HardwareSerial& uart() { return Serial1; }
 bool g_uartReady = false;
 i2s_chan_handle_t g_tx = nullptr;
-i2s_chan_handle_t g_rx = nullptr;
+i2s_chan_handle_t g_rx = nullptr;  // the microphone, only while recording
+bool g_rxEnabled = false;
 std::string g_line;
 
 }  // namespace
@@ -121,16 +124,38 @@ namespace {
 uint32_t g_rate = 0;
 bool g_enabled = false;
 
-/** Deletes the channel and frees its DMA buffers. */
+/** Deletes the microphone channel and frees its DMA buffers. */
+void releaseInput() {
+  if (!g_rx) return;
+  if (g_rxEnabled) i2s_channel_disable(g_rx);
+  i2s_del_channel(g_rx);
+  g_rx = nullptr;
+  g_rxEnabled = false;
+}
+
+/** Deletes the channels and frees their DMA buffers. */
 void releaseI2s() {
-  for (i2s_chan_handle_t* handle : {&g_tx, &g_rx}) {
-    if (!*handle) continue;
-    if (g_enabled) i2s_channel_disable(*handle);
-    i2s_del_channel(*handle);
-    *handle = nullptr;
+  releaseInput();
+  if (g_tx) {
+    if (g_enabled) i2s_channel_disable(g_tx);
+    i2s_del_channel(g_tx);
+    g_tx = nullptr;
   }
   g_enabled = false;
   g_rate = 0;
+}
+
+/** As the vendor: slave, stereo 32-bit, Philips; no clock divider (the chip drives BCLK). */
+i2s_std_config_t stdConfig(const uint32_t sampleRate) {
+  i2s_std_config_t std = {};
+  std.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(sampleRate);
+  std.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO);
+  std.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+  std.gpio_cfg.bclk = kBclk;
+  std.gpio_cfg.ws = kWs;
+  std.gpio_cfg.dout = kDout;
+  std.gpio_cfg.din = kDin;
+  return std;
 }
 }  // namespace
 
@@ -154,22 +179,14 @@ bool startI2s(const uint32_t sampleRate) {
   chan.dma_desc_num = 4;  // 60 ms: the feeder's PSRAM ring covers refreshes, and internal RAM is short
   chan.dma_frame_num = 240;
   chan.auto_clear_after_cb = true;
-  // TX only: the chip's microphone (RX) is not used, and its DMA buffers would take ~11 KB of
-  // internal RAM that Wi-Fi and Bluetooth need.
+  // TX only: the microphone (RX) channel is created only while recording, so its DMA buffers do
+  // not hold internal RAM that Wi-Fi and Bluetooth need.
   esp_err_t err = i2s_new_channel(&chan, &g_tx, nullptr);
   if (err != ESP_OK) {
     INX_SERIAL.printf("[%lu] [BTAUDIO] i2s_new_channel: %s\n", millis(), esp_err_to_name(err));
     return false;
   }
-  // As the vendor: slave, stereo 32-bit, Philips; no clock divider (the chip drives BCLK).
-  i2s_std_config_t std = {};
-  std.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(sampleRate);
-  std.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO);
-  std.gpio_cfg.mclk = I2S_GPIO_UNUSED;
-  std.gpio_cfg.bclk = kBclk;
-  std.gpio_cfg.ws = kWs;
-  std.gpio_cfg.dout = kDout;
-  std.gpio_cfg.din = kDin;
+  const i2s_std_config_t std = stdConfig(sampleRate);
   const char* stage = "tx init";
   err = i2s_channel_init_std_mode(g_tx, &std);
 
@@ -187,6 +204,50 @@ bool startI2s(const uint32_t sampleRate) {
   g_enabled = true;
   INX_SERIAL.printf("[%lu] [BTAUDIO] I2S slave up for %lu Hz\n", millis(), static_cast<unsigned long>(sampleRate));
   return true;
+}
+
+bool enableInput() {
+  // The RX channel joins the TX channel's port; the driver shares BCLK/WS (full duplex) because the
+  // configurations match. It needs the TX channel's rate, so the output must have been set up.
+  if (g_rxEnabled) return true;
+  if (!g_tx || !g_rate) return false;
+  i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
+  chan.dma_desc_num = 4;  // 4 x 128 frames x 8 bytes = 4 KB, 32 ms at 16 kHz; readInput() reads 128 frames
+  chan.dma_frame_num = 128;
+  esp_err_t err = i2s_new_channel(&chan, nullptr, &g_rx);
+  const char* stage = "rx new";
+  if (err == ESP_OK) {
+    const i2s_std_config_t std = stdConfig(g_rate);
+    stage = "rx init";
+    err = i2s_channel_init_std_mode(g_rx, &std);
+  }
+  if (err == ESP_OK) {
+    stage = "rx enable";
+    err = i2s_channel_enable(g_rx);
+  }
+  if (err != ESP_OK) {
+    INX_SERIAL.printf("[%lu] [BTAUDIO] I2S %s: %s (free internal %u)\n", millis(), stage, esp_err_to_name(err),
+                      static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
+    releaseInput();
+    return false;
+  }
+  g_rxEnabled = true;
+  return true;
+}
+
+void disableInput() { releaseInput(); }
+
+int readInput(int16_t* samples, size_t count, uint32_t timeoutMs) {
+  if (!g_rx || !g_rxEnabled) return -1;
+  // BH1098 mode 1: left is the microphone, right is the playback reference.
+  int32_t slots[128 * 2];
+  size_t bytes = 0;
+  i2s_channel_read(g_rx, slots, std::min<size_t>(count, 128) * 8, &bytes, timeoutMs);
+  const size_t frames = bytes / 8;
+  for (size_t i = 0; i < frames; ++i) {
+    samples[i] = static_cast<int16_t>(std::clamp<int32_t>(slots[2 * i] >> 12, -32768, 32767));
+  }
+  return static_cast<int>(frames);
 }
 
 size_t write(const int32_t* frames, const size_t count, const uint32_t timeoutMs) {

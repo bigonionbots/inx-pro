@@ -119,6 +119,7 @@ class LocalServer {
   void handleWifiDelete() const;
   void handleKOReaderGet() const;
   void handleKOReaderPost() const;
+  void handleTranscriptionSettings(bool save) const;
   void handleGeminiGet() const;
   void handleGeminiPost() const;
   void handleGeminiDelete() const;

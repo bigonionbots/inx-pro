@@ -609,6 +609,7 @@ void HomeSubPage::loop() {
         } else if (row.favorite && !row.bookPath.empty()) {
           openReaderFromCallback(row.bookPath, [] { onGoToHome(); });
         } else {
+          transcriptionError_.clear();
           selected = index;
           if (section == Section::Dictionary || section == Section::Bookmarks || section == Section::Highlights) {
             headerName_ = renderer.text.truncate(systemFontIdForPointSize(16), row.label.c_str(),
@@ -1373,6 +1374,10 @@ void HomeSubPage::highlightContent(const Row& row) {
     }
   }
   if (hasVoiceNote) {
+    if (!transcriptionError_.empty()) {
+      const auto message = renderer.text.truncate(font, transcriptionError_.c_str(), width);
+      renderer.text.render(font, left, noteLabelY, message.c_str());
+    }
     const char* buttonLabel = "Transcribe note";
     const int buttonW = Button::width(renderer, "Transcribe note", font);
     const ButtonBounds openPage = openPageActionBounds(renderer);
@@ -1401,7 +1406,9 @@ void HomeSubPage::startNoteTranscription() {
   if (row.annotation.noteAudioPath.empty()) {
     return;
   }
+  transcriptionError_.clear();
   if (!GeminiTranscription::start(row.annotation.noteAudioPath)) {
+    transcriptionError_ = "Could not start transcription";
     updateRequired = true;
     return;
   }
@@ -1420,12 +1427,14 @@ void HomeSubPage::pollNoteTranscription() {
   }
   transcriptionPending_ = false;
   if (!result.success || result.transcript.empty()) {
+    transcriptionError_ = result.error;
     updateRequired = true;
     return;
   }
   EpubAnnotationRecord updated = transcriptionRecord_;
   updated.note = result.transcript;
   if (!EpubAnnotationStorage::update(transcriptionCachePath_, transcriptionRecord_, updated)) {
+    transcriptionError_ = "Could not save transcript";
     updateRequired = true;
     return;
   }

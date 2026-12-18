@@ -34,7 +34,7 @@
 #include "EpubNavigation.h"
 #include "EpubReadingStats.h"
 #include "ReadingGuideLines.h"
-#if FREEINK_CAP_MIC
+#if FREEINK_CAP_MIC || INX_AUDIO_OUTPUT_BH1098
 #include "VoiceNoteActivity.h"
 #endif
 #include "KOReaderSyncActivity.h"
@@ -1505,16 +1505,14 @@ bool EpubActivity::openWordSelection(const int x, const int y) {
   return true;
 }
 
-void EpubActivity::startVoiceNoteForSelection(const std::string& selectedText, const uint16_t wordLo,
-                                              const uint16_t wordHi, const bool attachToHighlight) {
-#if !FREEINK_CAP_MIC
+void EpubActivity::typeSelectionNote(const std::string& selectedText, const uint16_t wordLo, const uint16_t wordHi,
+                                     const bool attachToHighlight) {
   if (selectedText.empty()) {
     return;
   }
   enterNewActivity(new KeyboardEntryActivity(
       renderer, mappedInput, "Add note", "", 10, 256, false,
       [this, selectedText, wordLo, wordHi, attachToHighlight](const std::string& note) {
-        exitActivity();
         if (!note.empty()) {
           if (attachToHighlight) {
             if (!annUi_.saveExternalHighlight(*this, selectedText, wordLo, wordHi, note)) {
@@ -1524,22 +1522,30 @@ void EpubActivity::startVoiceNoteForSelection(const std::string& selectedText, c
             annUi_.setPendingNoteText(note);
           }
         }
-        if (attachToHighlight) {
-          restoreWordSelectionAfterNote();
+        const bool restore = attachToHighlight;
+        auto* reader = this;
+        exitActivity();
+        if (restore) {
+          reader->restoreWordSelectionAfterNote();
         } else {
-          updateRequired = true;
+          reader->updateRequired = true;
         }
       },
       [this, attachToHighlight]() {
+        const bool restore = attachToHighlight;
+        auto* reader = this;
         exitActivity();
-        if (attachToHighlight) {
-          restoreWordSelectionAfterNote();
+        if (restore) {
+          reader->restoreWordSelectionAfterNote();
         } else {
-          updateRequired = true;
+          reader->updateRequired = true;
         }
       }));
-  return;
-#else
+}
+
+void EpubActivity::startVoiceNoteForSelection(const std::string& selectedText, const uint16_t wordLo,
+                                              const uint16_t wordHi, const bool attachToHighlight) {
+#if FREEINK_CAP_MIC || INX_AUDIO_OUTPUT_BH1098
   if (!epub || !section || selectedText.empty()) {
     return;
   }
@@ -1572,7 +1578,12 @@ void EpubActivity::startVoiceNoteForSelection(const std::string& selectedText, c
         } else {
           updateRequired = true;
         }
+      },
+      [this, selectedText, wordLo, wordHi, attachToHighlight] {
+        typeSelectionNote(selectedText, wordLo, wordHi, attachToHighlight);
       }));
+#else
+  typeSelectionNote(selectedText, wordLo, wordHi, attachToHighlight);
 #endif
 }
 
@@ -1884,7 +1895,7 @@ bool EpubActivity::handleWordSelection() {
     if (!highlightChanged) {
       readerPopup(actionLabel == "Remove highlight" ? "Could not remove highlight" : "Could not save highlight");
     }
-  } else if (actionLabel == "Add note") {
+  } else if (actionLabel == "Page note") {
     startVoiceNoteForPage();
   } else if (actionLabel == "Add note") {
     startVoiceNoteForSelection(selectedText, static_cast<uint16_t>(wordLo), static_cast<uint16_t>(wordHi), true);

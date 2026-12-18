@@ -656,6 +656,8 @@ void LocalServer::begin() {
   server->on("/api/koreader", HTTP_GET, [this] { handleKOReaderGet(); });
   server->on("/api/koreader", HTTP_POST, [this] { handleKOReaderPost(); });
 #ifndef INX_SIMULATOR_WEB_ONLY
+  server->on("/api/transcription", HTTP_GET, [this] { handleTranscriptionSettings(false); });
+  server->on("/api/transcription", HTTP_POST, [this] { handleTranscriptionSettings(true); });
   server->on("/api/gemini", HTTP_GET, [this] { handleGeminiGet(); });
   server->on("/api/gemini", HTTP_POST, [this] { handleGeminiPost(); });
   server->on("/api/gemini", HTTP_DELETE, [this] { handleGeminiDelete(); });
@@ -2609,6 +2611,39 @@ void LocalServer::handleKOReaderPost() const {
 }
 
 #ifndef INX_SIMULATOR_WEB_ONLY
+void LocalServer::handleTranscriptionSettings(bool save) const {
+  GeminiTranscription::Settings settings;
+  JsonDocument doc;
+  if (save) {
+    if (deserializeJson(doc, server->arg("plain"))) {
+      server->send(400, "text/plain", "Invalid JSON");
+      return;
+    }
+    settings.provider = doc["provider"] | "";
+    settings.server = doc["server"] | "";
+    settings.model = doc["model"] | "";
+    while (!settings.server.empty() && settings.server.back() == '/') settings.server.pop_back();
+    if (!GeminiTranscription::validSettings(settings)) {
+      server->send(400, "text/plain", "Check provider, server URL and local model");
+      return;
+    }
+    if (!GeminiTranscription::saveSettings(settings)) {
+      server->send(500, "text/plain", "Could not save transcription settings");
+      return;
+    }
+  } else if (!GeminiTranscription::loadSettings(settings)) {
+    server->send(500, "text/plain", "Invalid transcription settings");
+    return;
+  }
+  doc.clear();
+  doc["provider"] = settings.provider;
+  doc["server"] = settings.server;
+  doc["model"] = settings.model;
+  String json;
+  serializeJson(doc, json);
+  server->send(200, "application/json", json);
+}
+
 void LocalServer::handleGeminiGet() const {
   JsonDocument doc;
   doc["configured"] = GeminiTranscription::configured();

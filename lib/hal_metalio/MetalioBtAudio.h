@@ -57,6 +57,15 @@ bool startI2s(uint32_t sampleRate);
 void stopI2s();
 
 /**
+ * Mode 1 microphone. enableInput() creates the RX channel (~4 KB of internal DMA RAM) beside the TX
+ * channel and disableInput() deletes it, so the buffers exist only while recording. Needs the output
+ * set up by startI2s(). The audio output layer arbitrates access with playback.
+ */
+bool enableInput();
+int readInput(int16_t* samples, size_t count, uint32_t timeoutMs);
+void disableInput();
+
+/**
  * Writes interleaved stereo frames (left/right int32, audio in the top 16 bits). Blocks while the
  * DMA queue is full, so it runs at the chip's clock. Returns the frames written.
  */

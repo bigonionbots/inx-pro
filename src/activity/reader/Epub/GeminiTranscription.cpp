@@ -1,6 +1,7 @@
 #include "GeminiTranscription.h"
 
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <SDCardManager.h>
 #include <WiFi.h>
 #include <esp_crt_bundle.h>
@@ -8,7 +9,6 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-#include <ArduinoJson.h>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -16,14 +16,18 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 
 #include "state/NetworkCredential.h"
+#include "util/SdIoMutex.h"
 
 extern "C" esp_err_t esp_crt_bundle_attach(void* conf);
 
 namespace GeminiTranscription {
 namespace {
 
+constexpr char kSettingsPath[] = "/.system/transcription.json";
+constexpr size_t kMaxResponse = 32768;
 constexpr char kKeyPath[] = "/.system/gemini_api_key.txt";
 constexpr char kUploadUrl[] = "https://generativelanguage.googleapis.com/upload/v1beta/files";
 constexpr char kGenerateBase[] = "https://generativelanguage.googleapis.com/v1beta/";
@@ -58,6 +62,7 @@ std::string trim(std::string value) {
 }
 
 std::string readApiKey() {
+  SdIoMutex::Lock sd;
   FsFile file;
   if (!SdMan.openFileForRead("GEMINI", kKeyPath, file)) return {};
   std::string value;
@@ -77,6 +82,10 @@ esp_err_t httpEvent(esp_http_client_event_t* event) {
   auto* response = static_cast<HttpResponse*>(event->user_data);
   if (!response) return ESP_OK;
   if (event->event_id == HTTP_EVENT_ON_DATA && event->data && event->data_len > 0) {
+    if (response->body.size() + event->data_len > kMaxResponse) {
+      response->error = "Response too large";
+      return ESP_FAIL;
+    }
     response->body.append(static_cast<const char*>(event->data), static_cast<size_t>(event->data_len));
   } else if (event->event_id == HTTP_EVENT_ON_HEADER && event->header_key && event->header_value &&
              strcasecmp(event->header_key, "x-goog-upload-url") == 0) {
@@ -89,7 +98,11 @@ void readResponse(esp_http_client_handle_t client, HttpResponse& response) {
   char buffer[512];
   while (true) {
     const int read = esp_http_client_read(client, buffer, sizeof(buffer));
-    if (read <= 0) break;
+    if (read == 0) break;
+    if (read < 0 || response.body.size() + read > kMaxResponse) {
+      response.error = read < 0 ? "Incomplete response" : "Response too large";
+      return;
+    }
     response.body.append(buffer, static_cast<size_t>(read));
   }
 }
@@ -141,68 +154,88 @@ HttpResponse beginUpload(const std::string& apiKey, size_t bytes) {
   return response;
 }
 
-HttpResponse uploadFile(const std::string& apiKey, const std::string& uploadUrl, const std::string& path) {
-  HttpResponse response;
-  FsFile file;
-  if (!SdMan.openFileForRead("GEMINI", path.c_str(), file)) {
-    response.error = "Could not open recorded audio";
-    return response;
+bool writeAll(esp_http_client_handle_t client, const char* data, size_t size) {
+  while (size) {
+    const int sent = esp_http_client_write(client, data, size);
+    if (sent <= 0) return false;
+    data += sent;
+    size -= sent;
   }
-  const size_t bytes = file.size();
+  return true;
+}
+
+// Both providers stream directly from SD. Only Gemini uses a resumable upload session.
+HttpResponse uploadFile(const std::string& apiKey, const std::string& url, const std::string& path,
+                        const std::string& model = {}) {
+  HttpResponse response;
+  const bool local = !model.empty();
+  std::string prefix, suffix;
+  const char* boundary = "inxVoiceNote2df3548c72a9";
+  if (local) {
+    prefix =
+        std::string("--") + boundary + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n" + model + "\r\n--" +
+        boundary +
+        "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"note.wav\"\r\nContent-Type: audio/wav\r\n\r\n";
+    suffix = std::string("\r\n--") + boundary + "--\r\n";
+  }
   esp_http_client_config_t config = {};
-  config.url = uploadUrl.c_str();
+  config.url = url.c_str();
   config.method = HTTP_METHOD_POST;
   config.crt_bundle_attach = esp_crt_bundle_attach;
-  config.keep_alive_enable = false;
+  config.disable_auto_redirect = true;
   config.buffer_size = 2048;
   config.buffer_size_tx = 1024;
-  config.timeout_ms = 60000;
+  config.timeout_ms = local ? 120000 : 60000;
   esp_http_client_handle_t client = esp_http_client_init(&config);
   if (!client) {
-    file.close();
-    response.error = "Could not initialize Gemini audio upload";
+    response.error = "Could not initialize audio upload";
     return response;
   }
-  char length[32];
-  snprintf(length, sizeof(length), "%u", static_cast<unsigned>(bytes));
-  esp_http_client_set_header(client, "x-goog-api-key", apiKey.c_str());
-  esp_http_client_set_header(client, "Content-Length", length);
-  esp_http_client_set_header(client, "X-Goog-Upload-Offset", "0");
-  esp_http_client_set_header(client, "X-Goog-Upload-Command", "upload, finalize");
-  if (esp_http_client_open(client, bytes) != ESP_OK) {
-    response.error = "Could not open Gemini audio upload";
-    esp_http_client_cleanup(client);
-    file.close();
-    return response;
+  if (local) {
+    const std::string type = std::string("multipart/form-data; boundary=") + boundary;
+    esp_http_client_set_header(client, "Content-Type", type.c_str());
+  } else {
+    esp_http_client_set_header(client, "x-goog-api-key", apiKey.c_str());
+    esp_http_client_set_header(client, "X-Goog-Upload-Offset", "0");
+    esp_http_client_set_header(client, "X-Goog-Upload-Command", "upload, finalize");
   }
-  const std::unique_ptr<uint8_t[]> buffer(new (std::nothrow) uint8_t[kIoBufferSize]);
-  if (!buffer) {
-    response.error = "Could not allocate Gemini upload buffer";
-    esp_http_client_close(client);
-    esp_http_client_cleanup(client);
-    return response;
+  const std::unique_ptr<char[]> buffer(new (std::nothrow) char[kIoBufferSize]);
+  FsFile file;
+  size_t remaining = 0;
+  {
+    SdIoMutex::Lock sd;
+    if (SdMan.openFileForRead("VOICE", path.c_str(), file)) remaining = file.size();
   }
-  bool failed = false;
-  while (true) {
-    const int read = file.read(buffer.get(), kIoBufferSize);
-    if (read <= 0) break;
-    if (esp_http_client_write(client, reinterpret_cast<const char*>(buffer.get()), read) != read) {
-      failed = true;
-      break;
+  if (!buffer || !remaining || remaining > 32 * 1024 * 1024) {
+    response.error = !buffer ? "Out of memory" : "Invalid audio file";
+  } else if (esp_http_client_open(client, prefix.size() + remaining + suffix.size()) != ESP_OK) {
+    response.error = local ? "Cannot reach Ollama" : "Cannot reach Gemini";
+  } else {
+    bool ok = writeAll(client, prefix.data(), prefix.size());
+    while (ok && remaining) {
+      int n;
+      {
+        SdIoMutex::Lock sd;
+        n = file.read(buffer.get(), std::min(remaining, kIoBufferSize));
+      }
+      ok = n > 0 && writeAll(client, buffer.get(), n);
+      if (ok) remaining -= n;
+      vTaskDelay(1);
     }
-    vTaskDelay(1);
-  }
-  file.close();
-  if (failed) {
-    response.error = "Could not stream audio to Gemini";
+    if (!ok || !writeAll(client, suffix.data(), suffix.size())) {
+      response.error = "Could not stream audio";
+    } else if (esp_http_client_fetch_headers(client) < 0) {
+      response.error = "No transcription server response";
+    } else {
+      response.status = esp_http_client_get_status_code(client);
+      readResponse(client, response);
+    }
     esp_http_client_close(client);
-    esp_http_client_cleanup(client);
-    return response;
   }
-  esp_http_client_fetch_headers(client);
-  response.status = esp_http_client_get_status_code(client);
-  readResponse(client, response);
-  esp_http_client_close(client);
+  {
+    SdIoMutex::Lock sd;
+    if (file) file.close();
+  }
   esp_http_client_cleanup(client);
   return response;
 }
@@ -253,8 +286,8 @@ void setResult(const Result& result) {
   gResult = result;
   gResult.finished = true;
   gRunning = false;
-  INX_SERIAL.printf("[%lu] [GEMINI] finished success=%d error=%s transcript=%u\n", millis(),
-                    result.success ? 1 : 0, result.error.empty() ? "none" : result.error.c_str(),
+  INX_SERIAL.printf("[%lu] [VOICE] finished success=%d error=%s transcript=%u\n", millis(), result.success ? 1 : 0,
+                    result.error.empty() ? "none" : result.error.c_str(),
                     static_cast<unsigned>(result.transcript.size()));
 }
 
@@ -285,99 +318,156 @@ bool ensureWifi(std::string& error) {
   return false;
 }
 
-void worker(void* raw) {
-  std::unique_ptr<Job> job(static_cast<Job*>(raw));
+Result transcribe(const Job& job) {
   Result result;
+  Settings settings;
+  if (!loadSettings(settings)) {
+    result.error = "Check transcription settings";
+    return result;
+  }
+  if (settings.provider == "ollama") {
+    if (!ensureWifi(result.error)) return result;
+    const auto response = uploadFile({}, settings.server + "/v1/audio/transcriptions", job.wavPath, settings.model);
+    if (!checkHttp(response, "Ollama", result.error)) return result;
+    JsonDocument doc;
+    if (deserializeJson(doc, response.body) || !doc["text"].is<const char*>()) {
+      result.error = "Invalid Ollama response";
+      return result;
+    }
+    result.transcript = trim(doc["text"].as<const char*>());
+    result.success = !result.transcript.empty();
+    if (!result.success) result.error = "Ollama returned no speech";
+    return result;
+  }
   const std::string apiKey = readApiKey();
   if (apiKey.empty()) {
     result.error = "Gemini API key is not configured";
-    setResult(result);
-    vTaskDelete(nullptr);
-    return;
+    return result;
   }
   std::string wifiError;
   if (!ensureWifi(wifiError)) {
     result.error = wifiError;
-    setResult(result);
-    vTaskDelete(nullptr);
-    return;
+    return result;
   }
   IPAddress resolved;
   if (WiFi.hostByName("generativelanguage.googleapis.com", resolved) != 1) {
     result.error = "DNS failed for Gemini; Wi-Fi has no internet";
     INX_SERIAL.printf("[%lu] [GEMINI] DNS failed status=%d ip=%s\n", millis(), WiFi.status(),
                       WiFi.localIP().toString().c_str());
-    setResult(result);
-    vTaskDelete(nullptr);
-    return;
+    return result;
   }
   INX_SERIAL.printf("[%lu] [GEMINI] network ready ssid=%s ip=%s dns=%s\n", millis(),
                     WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), resolved.toString().c_str());
-  FsFile file;
-  if (!SdMan.openFileForRead("GEMINI", job->wavPath.c_str(), file)) {
-    result.error = "Could not open recorded audio";
-    setResult(result);
-    vTaskDelete(nullptr);
-    return;
+  size_t bytes;
+  {
+    SdIoMutex::Lock sd;
+    FsFile file;
+    if (!SdMan.openFileForRead("GEMINI", job.wavPath.c_str(), file)) {
+      result.error = "Could not open recorded audio";
+      return result;
+    }
+    bytes = file.size();
+    file.close();
   }
-  const size_t bytes = file.size();
-  file.close();
   std::string error;
   const HttpResponse startResponse = beginUpload(apiKey, bytes);
   if (!checkHttp(startResponse, "Gemini upload start", error) || startResponse.uploadUrl.empty()) {
     result.error = startResponse.uploadUrl.empty() && error.empty() ? "Gemini did not return an upload URL" : error;
-    setResult(result);
-    vTaskDelete(nullptr);
-    return;
+    return result;
   }
-  const HttpResponse uploadResponse = uploadFile(apiKey, startResponse.uploadUrl, job->wavPath);
+  const HttpResponse uploadResponse = uploadFile(apiKey, startResponse.uploadUrl, job.wavPath);
   if (!checkHttp(uploadResponse, "Gemini audio upload", error)) {
     result.error = error;
-    setResult(result);
-    vTaskDelete(nullptr);
-    return;
+    return result;
   }
   JsonDocument uploadDoc;
   if (deserializeJson(uploadDoc, uploadResponse.body) != DeserializationError::Ok) {
     result.error = "Gemini returned invalid upload data";
-    setResult(result);
-    vTaskDelete(nullptr);
-    return;
+    return result;
   }
   const char* fileUri = uploadDoc["file"]["uri"] | "";
   if (!fileUri || !*fileUri) {
     result.error = "Gemini upload did not return a file URI";
-    setResult(result);
-    vTaskDelete(nullptr);
-    return;
+    return result;
   }
   const HttpResponse transcriptResponse = generateTranscript(apiKey, fileUri);
   if (!checkHttp(transcriptResponse, "Gemini transcription", error)) {
     result.error = error;
-    setResult(result);
-    vTaskDelete(nullptr);
-    return;
+    return result;
   }
   JsonDocument transcriptDoc;
   if (deserializeJson(transcriptDoc, transcriptResponse.body) != DeserializationError::Ok) {
     result.error = "Gemini returned invalid transcription data";
-    setResult(result);
-    vTaskDelete(nullptr);
-    return;
+    return result;
   }
   const char* text = transcriptDoc["candidates"][0]["content"]["parts"][0]["text"] | "";
   if (!text || !*text) {
     result.error = "Gemini returned an empty transcript";
-    setResult(result);
-    vTaskDelete(nullptr);
-    return;
+    return result;
   }
   result.success = true;
   result.transcript = text;
-  setResult(result);
-  vTaskDelete(nullptr);
+  return result;
 }
 
+void worker(void* raw) {
+  // FreeRTOS task deletion does not unwind the C++ stack.
+  {
+    std::unique_ptr<Job> job(static_cast<Job*>(raw));
+    setResult(transcribe(*job));
+  }
+  vTaskDelete(nullptr);
+}
+}
+
+bool validSettings(const Settings& settings) {
+  if (settings.server.size() > 255 || settings.model.size() > 128) return false;
+  if (settings.provider == "gemini") return true;
+  const auto& url = settings.server;
+  const auto& model = settings.model;
+  const size_t start = url.starts_with("http://") ? 7 : url.starts_with("https://") ? 8 : 0;
+  if (settings.provider != "ollama" || !start || url.size() <= start || model.empty() || model.ends_with(":cloud") ||
+      model.ends_with("-cloud"))
+    return false;
+  const auto colon = url.find(':', start);
+  const auto host = url.substr(start, colon - start);
+  if (host.empty() ||
+      host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != std::string::npos)
+    return false;
+  if (colon != std::string::npos) {
+    const auto port = url.substr(colon + 1);
+    if (port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos ||
+        atoi(port.c_str()) < 1 || atoi(port.c_str()) > 65535)
+      return false;
+  }
+  return std::all_of(model.begin(), model.end(), [](unsigned char c) {
+    return std::isalnum(c) || c == '.' || c == '-' || c == '_' || c == ':' || c == '/';
+  });
+}
+
+bool loadSettings(Settings& settings) {
+  SdIoMutex::Lock sd;
+  settings = {};
+  if (!SdMan.exists(kSettingsPath) && !SdMan.exists("/.system/transcription.json.bak")) return true;
+  char data[1024];
+  JsonDocument doc;
+  if (!SdMan.readFileToBuffer(kSettingsPath, data, sizeof(data)) || deserializeJson(doc, data)) return false;
+  settings.provider = doc["provider"] | "";
+  settings.server = doc["server"] | "";
+  settings.model = doc["model"] | "";
+  return validSettings(settings);
+}
+
+bool saveSettings(const Settings& settings) {
+  if (!validSettings(settings)) return false;
+  JsonDocument doc;
+  doc["provider"] = settings.provider;
+  doc["server"] = settings.server;
+  doc["model"] = settings.model;
+  String json;
+  serializeJson(doc, json);
+  SdIoMutex::Lock sd;
+  return SdMan.ensureDirectoryExists("/.system") && SdMan.writeFile(kSettingsPath, json);
 }
 
 bool start(const std::string& wavPath) {
@@ -388,7 +478,7 @@ bool start(const std::string& wavPath) {
   gRunning = true;
   gResult = {};
   TaskHandle_t handle = nullptr;
-  if (xTaskCreatePinnedToCore(worker, "gemini_note", kTaskStackWords, job, 1, &handle, 1) != pdPASS) {
+  if (xTaskCreatePinnedToCore(worker, "voice_note", kTaskStackWords, job, 1, &handle, 1) != pdPASS) {
     delete job;
     gRunning = false;
     return false;
@@ -398,9 +488,7 @@ bool start(const std::string& wavPath) {
 
 Result poll() {
   std::lock_guard<std::mutex> lock(gMutex);
-  const Result result = gResult;
-  if (result.finished) gResult = {};
-  return result;
+  return std::exchange(gResult, Result{});
 }
 
 bool configured() { return !readApiKey().empty(); }
@@ -408,6 +496,7 @@ bool configured() { return !readApiKey().empty(); }
 bool saveApiKey(const std::string& apiKey) {
   const std::string value = trim(apiKey);
   if (value.empty()) return clearApiKey();
+  SdIoMutex::Lock sd;
   SdMan.mkdir("/.system");
   FsFile file;
   if (!SdMan.openFileForWrite("GEMINI", kKeyPath, file)) return false;
@@ -417,6 +506,7 @@ bool saveApiKey(const std::string& apiKey) {
 }
 
 bool clearApiKey() {
+  SdIoMutex::Lock sd;
   if (!SdMan.exists(kKeyPath)) return true;
   return SdMan.remove(kKeyPath);
 }
