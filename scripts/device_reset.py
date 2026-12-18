@@ -31,7 +31,9 @@ def _resetMode(env):
 
 def _esptool(env, args, label):
     port = env.subst("$UPLOAD_PORT")
-    cmd = [env.subst("$PYTHONEXE"), env.subst("$UPLOADER"), "--chip", "esp32s3"]
+    # The board's MCU, not a fixed esp32s3: the Metalio is an ESP32-S31.
+    chip = env.BoardConfig().get("build.mcu", "esp32s3")
+    cmd = [env.subst("$PYTHONEXE"), env.subst("$UPLOADER"), "--chip", chip]
     if port:
         cmd += ["--port", port]
     else:
