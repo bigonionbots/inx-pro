@@ -289,6 +289,8 @@ bool start(const std::string& key, const std::string& title, const std::string& 
 
 void cancel() { stopRequested = true; }
 
+bool syncForUsb() { return outFile < 0 || out.sync(); }
+
 void service() {
   if (!task) return;
   int slotIndex;

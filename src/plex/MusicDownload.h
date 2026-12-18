@@ -51,6 +51,8 @@ bool start(const std::string& key, const std::string& title, const std::string& 
 void cancel();
 /** Writes what came in. Every main loop. */
 void service();
+/** Main loop, before USB detaches the volume. Flush the open file's directory entry too. */
+bool syncForUsb();
 Status status();
 
 }  // namespace MusicDownload

@@ -95,6 +95,7 @@ void metalioWifiPreinit();
 #endif
 #include "system/PluginManager.h"
 #include "util/LibraryIndexRefresh.h"
+#include "util/SdIoMutex.h"
 #include "util/StringUtils.h"
 
 #ifdef SIMULATOR
@@ -690,7 +691,15 @@ void enterDeepSleep() {
 #endif
   switchTo<SleepActivity>(render, input);
   display.deepSleep();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  {
+    SdIoMutex::Lock lock;
+    SdMan.shutdown();
+    SdIoMutex::disableFilesystem();
+  }
+#else
   SdMan.shutdown();
+#endif
   DeviceRuntime::startDeepSleep(gpio);
 }
 

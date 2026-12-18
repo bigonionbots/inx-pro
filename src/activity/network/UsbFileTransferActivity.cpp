@@ -4,6 +4,7 @@
  */
 
 #include "UsbFileTransferActivity.h"
+#include "util/SdIoMutex.h"
 
 #include <Arduino.h>
 #include <GfxRenderer.h>
@@ -66,6 +67,8 @@ ButtonBounds usbActionButtonBounds(const GfxRenderer& renderer, const char* labe
 
 #include "system/UsbSessionTrace.h"
 #if INX_HAS_AUDIO_MODULE
+#include "abs/AbsDownloader.h"
+#include "plex/MusicDownload.h"
 #include "system/AudioPlayer.h"
 #endif
 #endif
@@ -118,10 +121,33 @@ void UsbFileTransferActivity::onEnter() {
   AudioPlayer::stop();  // it reads the card, which is about to be the host's
 #endif
   UsbSessionTrace::record(UsbSessionTrace::Event::Start);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Drain any in-flight filesystem operation, flush the volume, then
+  // reject even already-open FsFile handles before admitting USB I/O.
+  auto* const rawBlockDevice = []() -> FsBlockDeviceInterface* {
+    SdIoMutex::Lock lock;
+#if INX_HAS_AUDIO_MODULE
+    // The volume flush cannot publish file sizes held in open writer handles.
+    if (!AbsDownloader::syncForUsb() || !MusicDownload::syncForUsb()) return nullptr;
+#endif
+    auto* device = SdMan.detachFilesystemForRawAccess();
+    if (device) SdIoMutex::disableFilesystem();
+    return device;
+  }();
+#else
   auto* const rawBlockDevice = SdMan.detachFilesystemForRawAccess();
-  if (rawBlockDevice) timedDevice.attach(rawBlockDevice);
+#endif
+  if (rawBlockDevice) {
+    storageDetached = true;
+    storageInUse_ = true;
+    timedDevice.attach(rawBlockDevice);
+  }
   if (!rawBlockDevice || !usb.begin(&timedDevice)) {
-    if (rawBlockDevice) SdMan.begin();
+#if !FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (storageDetached) SdMan.begin();
+    storageDetached = false;
+    storageInUse_ = false;
+#endif
     state = State::Error;
     render();
     return;
@@ -162,9 +188,7 @@ void UsbFileTransferActivity::onEnter() {
     });
   }
 #endif
-  storageDetached = true;
   usbSessionStarted = true;
-  storageInUse_ = true;
   state = State::WaitingForHost;
 #else
   state = State::Error;
@@ -177,12 +201,18 @@ void UsbFileTransferActivity::onExit() {
 #if FREEINK_CAP_USB_MSC
   if (usbSessionStarted) UsbSessionTrace::record(UsbSessionTrace::Event::Exit);
   if (usb.active()) usb.end();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Remount at boot even if USB initialization failed after detach.
+  const bool restart = storageDetached;
+#else
+  const bool restart = usbSessionStarted;
   if (storageDetached) {
     SdMan.begin();
     storageDetached = false;
   }
   storageInUse_ = false;
-  if (usbSessionStarted && !restartRequested) {
+#endif
+  if (restart && !restartRequested) {
     restartRequested = true;
     handoffUsbOtgToSerialJtag();
     delay(20);

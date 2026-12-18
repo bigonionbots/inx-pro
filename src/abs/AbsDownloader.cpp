@@ -489,6 +489,8 @@ void pause() {
   xSemaphoreGive(lock);
 }
 
+bool syncForUsb() { return fileTrack < 0 || file.sync(); }
+
 void service() {
   if (!lock) return;
   if (taskRunning) {
