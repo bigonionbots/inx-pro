@@ -75,6 +75,7 @@ void LanguageManagerActivity::displayTaskTrampoline(void* param) {
 
 void LanguageManagerActivity::installTaskTrampoline(void* param) {
   static_cast<LanguageManagerActivity*>(param)->installTaskLoop();
+  vTaskDeleteWithCaps(nullptr);
 }
 
 void LanguageManagerActivity::onEnter() {
@@ -280,7 +281,6 @@ void LanguageManagerActivity::installTaskLoop() {
     updateRequired_ = true;
   }
   installTaskHandle_ = nullptr;
-  vTaskDeleteWithCaps(nullptr);
 }
 
 void LanguageManagerActivity::updateDisplay() {

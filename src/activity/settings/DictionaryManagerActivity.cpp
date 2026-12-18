@@ -40,6 +40,7 @@ void DictionaryManagerActivity::displayTaskTrampoline(void* param) {
 
 void DictionaryManagerActivity::installTaskTrampoline(void* param) {
   static_cast<DictionaryManagerActivity*>(param)->installTaskLoop();
+  vTaskDeleteWithCaps(nullptr);
 }
 
 void DictionaryManagerActivity::onEnter() {
@@ -192,7 +193,6 @@ void DictionaryManagerActivity::installTaskLoop() {
     updateRequired_ = true;
   }
   installTaskHandle_ = nullptr;
-  vTaskDeleteWithCaps(nullptr);
 }
 
 void DictionaryManagerActivity::updateDisplay() {

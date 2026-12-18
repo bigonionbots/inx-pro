@@ -104,7 +104,8 @@ struct WorkerJob {
 
 void AbsActivity::onEnter() {
   ActivityWithSubactivity::onEnter();
-  dataLock = xSemaphoreCreateMutex();
+  dataLock = xSemaphoreCreateMutexStatic(&lockStorage);
+  if (!dataLock) return;
   AbsWifi::prepare();
   server = Abs::serverUrl();
   user = Abs::username();
@@ -206,7 +207,7 @@ void AbsActivity::startRefresh(const bool force) {
 /** Deletes the finished refresh task, once it has really suspended itself (it is just finishing). */
 void AbsActivity::deleteRefreshTask() {
   if (!refreshTask) return;
-  for (int i = 0; i < 200 && eTaskGetState(refreshTask) != eSuspended; ++i) vTaskDelay(pdMS_TO_TICKS(5));
+  while (eTaskGetState(refreshTask) != eSuspended) vTaskDelay(1);
   vTaskDeleteWithCaps(refreshTask);
   refreshTask = nullptr;
 }
@@ -338,11 +339,12 @@ void AbsActivity::openBook(const std::string& itemId, const View from) {
 
 void AbsActivity::onExit() {
   AbsCovers::cancel();
-  // The workers write into this activity: let them finish (a request times out within ~20 s).
-  for (int i = 0; i < 500 && (busy || refreshing); ++i) vTaskDelay(pdMS_TO_TICKS(50));
+  // Jobs can make multiple requests. Their final stores release the activity, even on errors.
+  while (busy || refreshing) vTaskDelay(1);
   deleteRefreshTask();
   ActivityWithSubactivity::onExit();
-  // A worker still running keeps its Wi-Fi until it returns; release() only drops our share.
+  if (dataLock) vSemaphoreDelete(dataLock);
+  dataLock = nullptr;
   if (wifiHeld.exchange(false)) AbsWifi::release();
 }
 
@@ -481,12 +483,16 @@ int AbsActivity::rowsPerPage(const int rowHeight) const {
 }
 
 void AbsActivity::loop() {
+  if (!dataLock) {
+    onClose();
+    return;
+  }
   if (subActivity) {
     subActivity->loop();
     return;
   }
 
-  if (resultReady.exchange(false)) {
+  if (!busy && resultReady.exchange(false)) {
     // The worker finished: views that need SD state get it here, on the main loop.
     if (view == View::Show) downloaded = AbsLocal::listDownloaded();  // its "on device" marks
     if (view == View::Detail) {
@@ -510,7 +516,7 @@ void AbsActivity::loop() {
     }
     updateRequired = true;
   }
-  if (refreshReady.exchange(false)) applyRefresh();
+  if (!refreshing && refreshReady.exchange(false)) applyRefresh();
 
   const auto close = [this] {
     if (busy) return;

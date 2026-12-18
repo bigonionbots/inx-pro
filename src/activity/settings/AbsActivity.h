@@ -120,6 +120,7 @@ class AbsActivity final : public ActivityWithSubactivity {
   std::string password;
 
   // Data, written by the worker while busy and read by the UI once it is done
+  StaticSemaphore_t lockStorage{};
   SemaphoreHandle_t dataLock = nullptr;
   std::atomic<bool> busy{false};
   std::atomic<bool> resultReady{false};

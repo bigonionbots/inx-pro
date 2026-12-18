@@ -172,6 +172,7 @@ void FontManagerActivity::displayTaskTrampoline(void* param) {
 
 void FontManagerActivity::installTaskTrampoline(void* param) {
   static_cast<FontManagerActivity*>(param)->installTaskLoop();
+  vTaskDeleteWithCaps(nullptr);
 }
 
 void FontManagerActivity::onEnter() {
@@ -518,7 +519,6 @@ void FontManagerActivity::installTaskLoop() {
   INX_SERIAL.printf("[%lu] [FONT-UI] install returned installed=%d state=%d\n", millis(), installed,
                     static_cast<int>(state_));
   installTaskHandle_ = nullptr;
-  vTaskDeleteWithCaps(nullptr);
 }
 
 void FontManagerActivity::rescanFontCatalogPreservingSettings() {

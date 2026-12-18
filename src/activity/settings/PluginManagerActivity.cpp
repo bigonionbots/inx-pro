@@ -158,13 +158,14 @@ void PluginManagerActivity::onWifiSelectionComplete(const bool connected) {
 
 void PluginManagerActivity::workerTaskTrampoline(void* param) {
   static_cast<PluginManagerActivity*>(param)->workerTaskLoop();
+  vTaskDeleteWithCaps(nullptr);
 }
 
 void PluginManagerActivity::displayTaskTrampoline(void* param) {
   static_cast<PluginManagerActivity*>(param)->displayTaskLoop();
 }
 
-[[noreturn]] void PluginManagerActivity::workerTaskLoop() {
+void PluginManagerActivity::workerTaskLoop() {
   std::string error;
   bool installed = false;
   if (!packages_.empty()) {
@@ -188,8 +189,6 @@ void PluginManagerActivity::displayTaskTrampoline(void* param) {
     updateRequired_ = true;
   }
   workerTask_ = nullptr;
-  vTaskDeleteWithCaps(nullptr);
-  while (true) vTaskDelay(portMAX_DELAY);
 }
 
 void PluginManagerActivity::displayTaskLoop() {

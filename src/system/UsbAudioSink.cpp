@@ -141,20 +141,20 @@ const char* codecName(const Codec c) {
   }
 }
 
+// Up to 2048 frames at 8 kHz to 48 kHz: 6x, plus the filter's lag.
+constexpr size_t OUT_FRAMES = PcmDecoder::MAX_FRAMES * 6 + 64;
+struct DecodeBuffers {
+  uint8_t window[WINDOW_BYTES];
+  int16_t pcm[PcmDecoder::MAX_FRAMES * 2];
+  int16_t out[OUT_FRAMES * 2];
+};
+
 /**
  * The decode task: stream -> PcmDecoder -> Resampler -> UsbAudioOut. Its buffers are in PSRAM
  * and it never touches flash or the SD card, so its stack can be in PSRAM too.
  */
-void decodeTaskMain(void*) {
-  auto* window = static_cast<uint8_t*>(psramAlloc(WINDOW_BYTES));
-  auto* pcm = static_cast<int16_t*>(psramAlloc(PcmDecoder::MAX_FRAMES * 2 * sizeof(int16_t)));
-  // Up to 2048 frames at 8 kHz to 48 kHz: 6x, plus the filter's lag.
-  constexpr size_t OUT_FRAMES = PcmDecoder::MAX_FRAMES * 6 + 64;
-  auto* out = static_cast<int16_t*>(psramAlloc(OUT_FRAMES * 2 * sizeof(int16_t)));
-  if (!window || !pcm || !out) {
-    AudioModule::logf("Headphones: out of memory for decoding");
-    vTaskSuspend(nullptr);
-  }
+void decodeTaskMain(void* raw) {
+  auto& [window, pcm, out] = *static_cast<DecodeBuffers*>(raw);
   PcmDecoder decoder;
   Resampler resampler;
   TimeStretch stretch;
@@ -354,9 +354,20 @@ void decodeTaskMain(void*) {
 
 void begin() {
   if (lock) return;
-  lock = xSemaphoreCreateMutex();
-  ring = static_cast<uint8_t*>(psramAlloc(RING_BYTES));
+  // Allocate before starting the task so a failed decoder never leaves a suspended task
+  // or a sink that reports ready but cannot drain its ring.
+  auto* buffers = static_cast<DecodeBuffers*>(psramAlloc(sizeof(DecodeBuffers)));
+  const auto rollback = [buffers] {
+    if (buffers) psramFree(buffers);
+    if (lock) vSemaphoreDelete(lock);
+    if (ring) psramFree(ring);
+    lock = nullptr;
+    ring = nullptr;
+  };
+  if (buffers) lock = xSemaphoreCreateMutex();
+  if (lock) ring = static_cast<uint8_t*>(psramAlloc(RING_BYTES));
   if (!lock || !ring) {
+    rollback();
     AudioModule::logf("Headphones: out of memory");
     return;
   }
@@ -371,8 +382,11 @@ void begin() {
       if (saved >= 0 && saved <= 100 && text[0] != '\0') volume = static_cast<uint8_t>(saved);
     }
   }
-  xTaskCreatePinnedToCoreWithCaps(decodeTaskMain, "usb_audio_dec", TASK_STACK_BYTES, nullptr, TASK_PRIORITY, nullptr,
-                                  TASK_CORE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (xTaskCreatePinnedToCoreWithCaps(decodeTaskMain, "usb_audio_dec", TASK_STACK_BYTES, buffers, TASK_PRIORITY,
+                                      nullptr, TASK_CORE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    rollback();
+    AudioModule::logf("Headphones: could not start decoder");
+  }
 }
 
 bool ready() { return lock && ring && UsbAudioOut::isConnected() && UsbAudioOut::device().rateCount > 0; }
