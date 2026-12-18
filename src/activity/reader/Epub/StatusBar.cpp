@@ -29,6 +29,11 @@ static constexpr int kMainBarCombinedTopGap = 1;
 static constexpr int kMainBarExtraPaddingMaxScreenMargin = 5;
 static constexpr int kMainBarFullGap = 2;
 static constexpr int kMainBarProgressMarginTop = 10;
+#ifndef INX_STATUS_BAR_BOTTOM_INSET
+#define INX_STATUS_BAR_BOTTOM_INSET 0
+#endif
+// Panel rows hidden under the bezel at the bottom edge (Metalio): both bars sit above them.
+static constexpr int kBottomInset = INX_STATUS_BAR_BOTTOM_INSET;
 
 /**
  * @brief Constructs a new StatusBar
@@ -63,7 +68,7 @@ int StatusBar::reservedBottomMargin(const GfxRenderer& renderer, const BookSetti
                           settings.statusBarRight.item != StatusBarItem::NONE;
   const int fullBarHeight = reservedFullBarHeight(settings);
   if (!hasMainBar) {
-    return fullBarHeight;
+    return fullBarHeight + kBottomInset;
   }
 
   const bool hasMiddleProgressBar = settings.statusBarMiddle.item == StatusBarItem::PROGRESS_BAR ||
@@ -75,7 +80,7 @@ int StatusBar::reservedBottomMargin(const GfxRenderer& renderer, const BookSetti
   const int progressBarHeight = hasMiddleProgressBar ? ScreenComponents::BOOK_PROGRESS_BAR_HEIGHT + kMainBarProgressMarginTop
                                                        : 0;
   const int fullBarGap = fullBarHeight > 0 ? kMainBarFullGap : 0;
-  return mainBarHeight + progressBarHeight + fullBarGap + fullBarHeight;
+  return mainBarHeight + progressBarHeight + fullBarGap + fullBarHeight + kBottomInset;
 }
 
 uint32_t StatusBar::layoutSignature(const BookSettings& settings) {
@@ -113,14 +118,14 @@ void StatusBar::render(const Section* section, int currentSpineIndex, int orient
   const int screenWidth = m_renderer.getScreenWidth();
   const int fullHeight = reservedFullBarHeight(m_settings);
   const int lineHeight = m_renderer.text.getLineHeight(systemFontIdForPointSize(8));
-  int textY = screenHeight - lineHeight - kMainBarMargin;
+  int textY = screenHeight - kBottomInset - lineHeight - kMainBarMargin;
   if (fullHeight > 0) {
     int oT, oR, oB, oL;
     m_renderer.getOrientedViewableTRBL(&oT, &oR, &oB, &oL);
     (void)oT;
     (void)oR;
     (void)oL;
-    textY = screenHeight - oB - fullHeight - kCombinedStatusBarGap - lineHeight;
+    textY = screenHeight - oB - kBottomInset - fullHeight - kCombinedStatusBarGap - lineHeight;
   }
 
   const int availableWidth = screenWidth - orientedMarginLeft - orientedMarginRight;
@@ -164,7 +169,7 @@ void StatusBar::renderFullBar(const int barHeight, const Section* section, const
 
   const int x0 = oL;
   const int x1 = screenWidth - oR;
-  const int barBottom = screenHeight - oB;
+  const int barBottom = screenHeight - oB - kBottomInset;
 
   if (style == StatusBarItem::PAGE_BARS) {
     constexpr int kPageBarsYOffset = 10;

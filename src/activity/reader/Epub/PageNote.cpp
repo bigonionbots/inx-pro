@@ -17,6 +17,7 @@
 #include "EpubAnnotationStorage.h"
 #include "EpubAnnotations.h"
 #include "GeminiTranscription.h"
+#include "StatusBar.h"
 #if FREEINK_CAP_MIC || INX_AUDIO_OUTPUT_BH1098
 #include "VoiceNoteActivity.h"
 #endif
@@ -42,8 +43,9 @@ int pageNoteCenterX(const GfxRenderer& renderer) {
   return renderer.getScreenWidth() - kPageNoteEdgePadding - (kPageNoteIconSize + 1) / 2;
 }
 
-int pageNoteCenterY(const GfxRenderer& renderer) {
-  return renderer.getScreenHeight() - kPageNoteEdgePadding - (kPageNoteIconSize + 1) / 2;
+// Above the status bar (reservedBottomMargin()), not on top of it.
+int pageNoteCenterY(const GfxRenderer& renderer, const int bottomReserve) {
+  return renderer.getScreenHeight() - bottomReserve - kPageNoteEdgePadding - (kPageNoteIconSize + 1) / 2;
 }
 
 void pageNotePopupBounds(const GfxRenderer& renderer, int& x, int& y, int& width, int& height) {
@@ -222,7 +224,7 @@ bool EpubActivity::handlePageNoteTouch() {
   const int x = static_cast<int>(tapX * renderer.getScreenWidth());
   const int y = static_cast<int>(tapY * renderer.getScreenHeight());
   const int centerX = pageNoteCenterX(renderer);
-  const int centerY = pageNoteCenterY(renderer);
+  const int centerY = pageNoteCenterY(renderer, StatusBar::reservedBottomMargin(renderer, bookSettings));
   const int dx = x - centerX;
   const int dy = y - centerY;
   if (dx * dx + dy * dy > kPageNoteHitRadius * kPageNoteHitRadius) {
@@ -408,7 +410,7 @@ void EpubActivity::handlePageNotePopupInput() {
 
 void EpubActivity::drawPageNoteIndicator() {
   const int centerX = pageNoteCenterX(renderer);
-  const int centerY = pageNoteCenterY(renderer);
+  const int centerY = pageNoteCenterY(renderer, StatusBar::reservedBottomMargin(renderer, bookSettings));
 
   const int iconX = centerX - kPageNoteIconSize / 2;
   const int iconY = centerY - kPageNoteIconSize / 2;
