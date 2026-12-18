@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -38,7 +40,7 @@ class MetadataGeneratorActivity final : public Activity {
   };
 
   const std::function<void()> goBack;
-  TaskHandle_t workerTaskHandle = nullptr;
+  std::atomic<bool> workerActive{false};
   SemaphoreHandle_t renderingMutex = nullptr;
   volatile bool updateRequired = false;
   volatile bool cancelRequested = false;

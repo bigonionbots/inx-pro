@@ -7,33 +7,36 @@
 
 namespace {
 StaticSemaphore_t gStorage;
-SemaphoreHandle_t gMutex = nullptr;
-portMUX_TYPE gInitMux = portMUX_INITIALIZER_UNLOCKED;
-
-void ensureMutex() {
-  if (gMutex != nullptr) return;
-  portENTER_CRITICAL(&gInitMux);
-  if (gMutex == nullptr) {
-    gMutex = xSemaphoreCreateRecursiveMutexStatic(&gStorage);
-  }
-  portEXIT_CRITICAL(&gInitMux);
+SemaphoreHandle_t mutex() {
+  static SemaphoreHandle_t const handle = xSemaphoreCreateRecursiveMutexStatic(&gStorage);
+  return handle;
 }
 }
 
 namespace SdIoMutex {
 void lock() {
-  ensureMutex();
-  if (gMutex != nullptr) xSemaphoreTakeRecursive(gMutex, portMAX_DELAY);
+  while (xSemaphoreTakeRecursive(mutex(), portMAX_DELAY) != pdTRUE) {}
 }
 
-bool tryLock() {
-  ensureMutex();
-  return gMutex != nullptr && xSemaphoreTakeRecursive(gMutex, 0) == pdTRUE;
+bool tryLock() { return xSemaphoreTakeRecursive(mutex(), 0) == pdTRUE; }
+
+void unlock() { xSemaphoreGiveRecursive(mutex()); }
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+DecoderWait::DecoderWait() {
+  while (xSemaphoreGetMutexHolder(mutex()) == xTaskGetCurrentTaskHandle()) {
+    ++depth;
+    unlock();
+  }
 }
 
-void unlock() {
-  if (gMutex != nullptr) xSemaphoreGiveRecursive(gMutex);
+DecoderWait::~DecoderWait() {
+  while (depth) {
+    lock();
+    --depth;
+  }
 }
+#endif
 }
 
 #else
@@ -44,4 +47,12 @@ bool tryLock() { return true; }
 void unlock() {}
 }
 
+#endif
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+namespace SdIoMutex {
+static bool raw = false;
+bool rawAccess() { return raw; }
+void disableFilesystem() { raw = true; }
+}
 #endif

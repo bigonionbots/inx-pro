@@ -57,28 +57,24 @@ void AuthorGeneratorActivity::onEnter() {
 
 void AuthorGeneratorActivity::onExit() {
   cancelRequested = true;
-  const unsigned long start = millis();
-  while (workerTaskHandle && millis() - start < 1500) {
-    vTaskDelay(pdMS_TO_TICKS(10));
-  }
-  if (workerTaskHandle) {
-    vTaskDelete(workerTaskHandle);
-    workerTaskHandle = nullptr;
-  }
+  // Never delete a worker while it may own the filesystem mutex.
+  while (workerActive) vTaskDelay(pdMS_TO_TICKS(10));
+
   ActivityWithSubactivity::onExit();
 }
 
 void AuthorGeneratorActivity::startGeneration() {
-  if (state == RUNNING || workerTaskHandle) return;
+  if (state == RUNNING || workerActive) return;
   state = RUNNING;
   cancelRequested = false;
   processedCount = 0;
   totalCount = 0;
   currentPath[0] = '\0';
   updateRequired = true;
+  workerActive = true;
   if (xTaskCreatePinnedToCore(&AuthorGeneratorActivity::workerTaskTrampoline, "AuthorGenWorker", 12288, this, 1,
-                              &workerTaskHandle, 0) != pdPASS) {
-    workerTaskHandle = nullptr;
+                              nullptr, 0) != pdPASS) {
+    workerActive = false;
     state = FAILED;
   }
 }
@@ -96,7 +92,7 @@ void AuthorGeneratorActivity::workerTaskLoop() {
   state = cancelRequested ? CANCELLED : (generated ? SUCCESS : FAILED);
   currentPath[0] = '\0';
   updateRequired = true;
-  workerTaskHandle = nullptr;
+  workerActive = false;
   vTaskDelete(nullptr);
 }
 

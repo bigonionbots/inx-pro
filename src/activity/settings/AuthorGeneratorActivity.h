@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -28,7 +30,7 @@ class AuthorGeneratorActivity final : public ActivityWithSubactivity {
   void startGeneration();
 
   const std::function<void()> goBack;
-  TaskHandle_t workerTaskHandle = nullptr;
+  std::atomic<bool> workerActive{false};
   volatile bool updateRequired = false;
   volatile bool cancelRequested = false;
   volatile State state = READY;

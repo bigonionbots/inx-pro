@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 /**
  * @file KOReaderSyncActivity.h
  * @brief Public interface and types for KOReaderSyncActivity.
@@ -82,7 +84,7 @@ class KOReaderSyncActivity final : public ActivityWithSubactivity {
   int totalPagesInSpine;
 
   TaskHandle_t displayTaskHandle = nullptr;
-  TaskHandle_t extendedSyncTaskHandle = nullptr;
+  std::atomic<bool> extendedSyncActive{false};
   SemaphoreHandle_t renderingMutex = nullptr;
   std::atomic<bool> updateRequired{false};
 

@@ -496,18 +496,20 @@ void KOReaderSyncActivity::beginExtendedSync(const bool returnToBook) {
   requestRender();
   presentPendingStateNow();
 
+  extendedSyncActive = true;
   const BaseType_t taskResult = xTaskCreateWithCaps(
       [](void* param) {
         auto* self = static_cast<KOReaderSyncActivity*>(param);
         const bool returnToBook = self->extendedSyncReturnToBook;
         self->performExtendedSync(returnToBook);
-        self->extendedSyncTaskHandle = nullptr;
+        self->extendedSyncActive = false;
         vTaskDelete(nullptr);
       },
       "KOSyncExt", kDisplayTaskStack, this, 1,
-      &extendedSyncTaskHandle, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      nullptr, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
   if (taskResult != pdPASS) {
+    extendedSyncActive = false;
     INX_SERIAL.printf("[%lu] [KOSync][EXTENDED] task create failed\n", millis());
     xSemaphoreTake(renderingMutex, portMAX_DELAY);
     state = returnToBook ? EXTENDED_COMPLETE : UPLOAD_COMPLETE;
@@ -725,14 +727,12 @@ void KOReaderSyncActivity::onExit() {
 
   wifiOff();
 
+  // Never delete a worker while it may own the filesystem mutex.
+  while (extendedSyncActive) vTaskDelay(pdMS_TO_TICKS(10));
   xSemaphoreTake(renderingMutex, portMAX_DELAY);
   if (displayTaskHandle) {
     vTaskDeleteWithCaps(displayTaskHandle);
     displayTaskHandle = nullptr;
-  }
-  if (extendedSyncTaskHandle) {
-    vTaskDeleteWithCaps(extendedSyncTaskHandle);
-    extendedSyncTaskHandle = nullptr;
   }
   vSemaphoreDelete(renderingMutex);
   renderingMutex = nullptr;

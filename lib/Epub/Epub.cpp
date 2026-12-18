@@ -16,6 +16,7 @@
 #include <JpegToBmpConverter.h>
 #include <PngToBmpConverter.h>
 #include <SDCardManager.h>
+#include "../../src/util/SdIoMutex.h"
 #include <ZipFile.h>
 
 #include <algorithm>
@@ -732,7 +733,12 @@ bool runWithDecodeStack(const std::function<bool()>& work) {
     vSemaphoreDelete(job.done);
     return work();
   }
-  xSemaphoreTake(job.done, portMAX_DELAY);
+  {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    SdIoMutex::DecoderWait release;
+#endif
+    xSemaphoreTake(job.done, portMAX_DELAY);
+  }
   vSemaphoreDelete(job.done);
   return job.result;
 #endif

@@ -255,7 +255,10 @@ void PdfReaderActivity::displayTaskLoop() {
       xSemaphoreGive(renderingMutex);
       idleSinceMs = millis();
     } else if (textReady && millis() - idleSinceMs > kIdleNextChunkBuildDelayMs) {
+      // onExit takes the same mutex before deleting this task.
+      xSemaphoreTake(renderingMutex, portMAX_DELAY);
       serviceIdleNextChunkBuild();
+      xSemaphoreGive(renderingMutex);
     }
     vTaskDelay(10 / portTICK_PERIOD_MS);
   }

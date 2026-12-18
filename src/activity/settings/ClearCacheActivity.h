@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 /**
  * @file ClearCacheActivity.h
  * @brief Public interface and types for ClearCacheActivity.
@@ -39,7 +41,7 @@ class ClearCacheActivity final : public ActivityWithSubactivity {
 
   State state = WARNING;
   TaskHandle_t displayTaskHandle = nullptr;
-  TaskHandle_t clearTaskHandle = nullptr;
+  std::atomic<bool> workerActive{false};
   SemaphoreHandle_t renderingMutex = nullptr;
   bool updateRequired = false;
   const std::function<void()> goBack;

@@ -70,7 +70,7 @@ void ClearCacheActivity::taskTrampoline(void* param) {
 void ClearCacheActivity::clearTaskTrampoline(void* param) {
   auto* self = static_cast<ClearCacheActivity*>(param);
   self->clearCache();
-  self->clearTaskHandle = nullptr;
+  self->workerActive = false;
   vTaskDelete(nullptr);
 }
 
@@ -89,16 +89,8 @@ void ClearCacheActivity::onEnter() {
 void ClearCacheActivity::onExit() {
   ActivityWithSubactivity::onExit();
 
-  if (clearTaskHandle) {
-    const unsigned long waitStart = millis();
-    while (clearTaskHandle && millis() - waitStart < 2000) {
-      vTaskDelay(pdMS_TO_TICKS(10));
-    }
-    if (clearTaskHandle) {
-      vTaskDelete(clearTaskHandle);
-      clearTaskHandle = nullptr;
-    }
-  }
+  // Never delete a worker while it may own the filesystem mutex.
+  while (workerActive) vTaskDelay(pdMS_TO_TICKS(10));
 
   xSemaphoreTake(renderingMutex, portMAX_DELAY);
   if (displayTaskHandle) {
@@ -110,14 +102,14 @@ void ClearCacheActivity::onExit() {
 }
 
 void ClearCacheActivity::startClearTask() {
-  if (clearTaskHandle) {
+  if (workerActive) {
     return;
   }
 
-  xTaskCreatePinnedToCore(&ClearCacheActivity::clearTaskTrampoline, "ClearCacheWorker", 8192, this, 1,
-                          &clearTaskHandle, 1);
-
-  if (!clearTaskHandle) {
+  workerActive = true;
+  if (xTaskCreatePinnedToCore(&ClearCacheActivity::clearTaskTrampoline, "ClearCacheWorker", 8192, this, 1,
+                              nullptr, 1) != pdPASS) {
+    workerActive = false;
     state = FAILED;
     updateRequired = true;
   }

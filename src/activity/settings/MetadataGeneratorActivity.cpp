@@ -76,12 +76,9 @@ void MetadataGeneratorActivity::onEnter() {
 
 void MetadataGeneratorActivity::onExit() {
   cancelRequested = true;
-  const unsigned long start = millis();
-  while (workerTaskHandle && millis() - start < 1500) vTaskDelay(pdMS_TO_TICKS(10));
-  if (workerTaskHandle) {
-    vTaskDelete(workerTaskHandle);
-    workerTaskHandle = nullptr;
-  }
+  // Never delete a worker while it may own the filesystem mutex.
+  while (workerActive) vTaskDelay(pdMS_TO_TICKS(10));
+
   if (renderingMutex) {
     vSemaphoreDelete(renderingMutex);
     renderingMutex = nullptr;
@@ -103,7 +100,7 @@ void MetadataGeneratorActivity::toggleOption(const int index) {
 }
 
 void MetadataGeneratorActivity::startGeneration() {
-  if (state == RUNNING || workerTaskHandle || !selectedAnything()) return;
+  if (state == RUNNING || workerActive || !selectedAnything()) return;
   cancelRequested = false;
   processedCount = 0;
   totalCount = 0;
@@ -115,9 +112,10 @@ void MetadataGeneratorActivity::startGeneration() {
   thumbnailPhase = false;
   state = RUNNING;
   updateRequired = true;
+  workerActive = true;
   if (xTaskCreatePinnedToCore(&MetadataGeneratorActivity::workerTaskTrampoline, "MetadataIndexWorker", 16384, this, 1,
-                              &workerTaskHandle, 0) != pdPASS) {
-    workerTaskHandle = nullptr;
+                              nullptr, 0) != pdPASS) {
+    workerActive = false;
     state = FAILED;
   }
 }
@@ -180,10 +178,10 @@ void MetadataGeneratorActivity::workerTaskLoop() {
   } else {
     state = SUCCESS;
   }
-  workerTaskHandle = nullptr;
   currentStage[0] = '\0';
   currentBook[0] = '\0';
   updateRequired = true;
+  workerActive = false;
   vTaskDelete(nullptr);
 }
 

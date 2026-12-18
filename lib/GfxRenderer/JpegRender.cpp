@@ -6,6 +6,7 @@
 #include "JpegRender.h"
 
 #include <SDCardManager.h>
+#include "../../src/util/SdIoMutex.h"
 #ifdef SIMULATOR
 #include "../../src/simulator/JPEGDEC.h"
 #else
@@ -24,6 +25,7 @@
 #include <esp_task_wdt.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/semphr.h>
 static void* stbiTransientAlloc(const size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 static void* stbiTransientRealloc(void* pointer, const size_t bytes) {
   return heap_caps_realloc(pointer, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -635,7 +637,7 @@ int stbiEof(void* user);
 
 struct ProgressiveDecodeJob {
   FsFile* file = nullptr;
-  TaskHandle_t waiter = nullptr;
+  SemaphoreHandle_t done = nullptr;
   stbi_uc* pixels = nullptr;
   int width = 0;
   int height = 0;
@@ -654,9 +656,7 @@ void decodeProgressiveJpegTask(void* argument) {
     job->pixels = stbi_load_from_callbacks(&callbacks, &context, &job->width, &job->height, &job->components, 1);
     job->ok = job->pixels != nullptr && job->width > 0 && job->height > 0;
   }
-  if (job && job->waiter) {
-    xTaskNotifyGive(job->waiter);
-  }
+  if (job) xSemaphoreGive(job->done);
   vTaskDelete(nullptr);
 }
 
@@ -1048,15 +1048,23 @@ bool renderProgressiveJpegFull(FsFile& file, GfxRenderer& renderer, int x, int y
                                const bool fastQuality = false) {
   ProgressiveDecodeJob job;
   job.file = &file;
-  job.waiter = xTaskGetCurrentTaskHandle();
+  job.done = xSemaphoreCreateBinary();
+  if (!job.done) return false;
   TaskHandle_t worker = nullptr;
   const BaseType_t created =
       xTaskCreatePinnedToCore(decodeProgressiveJpegTask, "StbDecode", kStbDecodeTaskStackBytes, &job, 0, &worker,
                               ARDUINO_RUNNING_CORE);
   if (created != pdPASS) {
+    vSemaphoreDelete(job.done);
     return false;
   }
-  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+  {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    SdIoMutex::DecoderWait release;
+#endif
+    xSemaphoreTake(job.done, portMAX_DELAY);
+  }
+  vSemaphoreDelete(job.done);
 
   stbi_uc* decoded = job.pixels;
   const int sourceWidth = job.width;

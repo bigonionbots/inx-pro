@@ -111,6 +111,7 @@ void HotspotActivity::onExit() {
   WiFi.mode(WIFI_OFF);
   delay(30);
 
+  if (renderingMutex) xSemaphoreTake(renderingMutex, portMAX_DELAY);
   if (displayTaskHandle) {
     vTaskDeleteWithCaps(displayTaskHandle);
     displayTaskHandle = nullptr;
