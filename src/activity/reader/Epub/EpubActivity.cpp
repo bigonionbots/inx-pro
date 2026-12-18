@@ -383,20 +383,9 @@ std::unique_ptr<Section> EpubActivity::loadSection(int spineIndex, const Viewpor
     return nullptr;
   }
 
-
-
-
-  bool prefetchesRequestedSpine = false;
-  if (nextChapterPrefetchMutex_) {
-    if (xSemaphoreTake(nextChapterPrefetchMutex_, 0) != pdTRUE) {
-
-
-      prefetchesRequestedSpine = false;
-    } else {
-      prefetchesRequestedSpine = nextChapterPrefetch_ && nextChapterPrefetchSpine_ == spineIndex;
-      xSemaphoreGive(nextChapterPrefetchMutex_);
-    }
-  }
+  // Only the loop assigns the target spine. A busy worker may be about
+  // to publish its .part file, so join it before opening the same chapter.
+  const bool prefetchesRequestedSpine = nextChapterPrefetchSpine_ == spineIndex;
   if (prefetchesRequestedSpine) {
     stopNextChapterPrefetch();
     nextChapterPrefetchRetryAt_ = 0;
