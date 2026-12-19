@@ -4,6 +4,8 @@
  */
 
 #include <Arduino.h>
+
+#include <atomic>
 #include <esp_heap_caps.h>
 #if FREEINK_CAP_BLE_HID_HOST
 #include <BleKeyboardHost.h>
@@ -744,6 +746,90 @@ bool handleGlobalPowerRefresh() {
 /**
  * @brief Set up application.
  */
+#if INX_LOOP_STALL_REPORT
+#include <esp_memory_utils.h>
+#include <esp_system.h>
+extern TaskHandle_t loopTaskHandle;
+namespace {
+std::atomic<uint32_t> gLoopBeatMs{0};
+
+/** Internal RAM after each startup step, printed later (the USB log is not connected yet at boot). */
+struct BootRam {
+  const char* step;
+  uint32_t ms, freeBytes, largest;
+};
+BootRam gBootRam[16];
+int gBootRamCount = 0;
+void markBootRam(const char* step) {
+  if (gBootRamCount >= 16) return;
+  gBootRam[gBootRamCount++] = {step, millis(),
+                               static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                               static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT))};
+}
+void printBootRam() {
+  INX_SERIAL.printf("[STALL] boot internal RAM (reset reason %d):\n", static_cast<int>(esp_reset_reason()));
+  uint32_t previous = 0;
+  for (int i = 0; i < gBootRamCount; ++i) {
+    const BootRam& r = gBootRam[i];
+    INX_SERIAL.printf("[STALL]   %6lu ms %-14s free %6lu (%+6ld) largest %6lu\n", static_cast<unsigned long>(r.ms), r.step,
+                      static_cast<unsigned long>(r.freeBytes),
+                      i ? static_cast<long>(r.freeBytes) - static_cast<long>(previous) : 0L,
+                      static_cast<unsigned long>(r.largest));
+    previous = r.freeBytes;
+  }
+}
+
+/**
+ * Diagnostic: when loop() has not come round for 10 s, prints (every 10 s while it lasts) where the
+ * loop task is: its saved PC and return address, and every code address on its stack (decode with
+ * addr2line against firmware.elf). A changing PC means it spins; a fixed one that it waits.
+ */
+void loopStallTask(void*) {
+  uint32_t lastReport = 0;
+  bool bootRamPrinted = false;
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    const uint32_t now = millis();
+    if (!bootRamPrinted && now > 20000) {
+      bootRamPrinted = true;
+      markBootRam("20 s");
+      printBootRam();
+    }
+    const uint32_t beat = gLoopBeatMs.load();
+    if (!beat || now - beat < 10000 || now - lastReport < 10000 || !loopTaskHandle) continue;
+    lastReport = now;
+    const auto* top = *reinterpret_cast<uint32_t* const*>(loopTaskHandle);  // TCB: pxTopOfStack first
+    const auto* stackLow = reinterpret_cast<const uint32_t*>(pxTaskGetStackStart(loopTaskHandle));
+    const uint32_t* stackHigh = stackLow + CONFIG_ARDUINO_LOOP_STACK_SIZE / 4;
+    INX_SERIAL.printf("[%lu] [STALL] loop stopped %lu ms: state=%d pc=0x%08lx ra=0x%08lx internal=%u largest=%u\n",
+                      now, static_cast<unsigned long>(now - beat), static_cast<int>(eTaskGetState(loopTaskHandle)),
+                      static_cast<unsigned long>(top[0]), static_cast<unsigned long>(top[1]),
+                      static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                      static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+    INX_SERIAL.print("[STALL] stack:");
+    int printed = 0;
+    for (const uint32_t* p = top; p >= stackLow && p < stackHigh && printed < 64; ++p) {
+      if (esp_ptr_executable(reinterpret_cast<const void*>(*p))) {
+        INX_SERIAL.printf(" %08lx", static_cast<unsigned long>(*p));
+        ++printed;
+      }
+    }
+    INX_SERIAL.println();
+  }
+}
+
+void startLoopStallReport() {
+  xTaskCreatePinnedToCore(loopStallTask, "loop_stall", 3072, nullptr, 5, nullptr, 0);
+}
+}  // namespace
+#endif
+
+#if INX_LOOP_STALL_REPORT
+#define MARK_BOOT_RAM(step) markBootRam(step)
+#else
+#define MARK_BOOT_RAM(step)
+#endif
+
 void setup() {
   DeviceRuntime::earlyBoot();
   t1 = millis();
@@ -755,7 +841,9 @@ void setup() {
   UsbSessionTrace::reportPrevious();
 #endif
 
+  MARK_BOOT_RAM("sd+gpio");
   setupDisplayAndFonts();
+  MARK_BOOT_RAM("display+fonts");
 
 #if INX_HAS_AUDIO_MODULE
   // malloc() keeps blocks under 4 KB (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL) in internal RAM. A long
@@ -772,14 +860,22 @@ void setup() {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_BLE_HID_HOST
   // The Wi-Fi driver, once and early, while internal RAM is in one piece (WifiInitMetalio.cpp).
   metalioWifiPreinit();
+  MARK_BOOT_RAM("wifi preinit");
 #endif
   AudioModule::begin();
+  MARK_BOOT_RAM("AudioModule");
   AudioLink::begin();
+  MARK_BOOT_RAM("AudioLink");
   AudioPlayer::begin();
+  MARK_BOOT_RAM("AudioPlayer");
   Abs::begin();
+  MARK_BOOT_RAM("Abs");
   Plex::begin();
+  MARK_BOOT_RAM("Plex");
   AbsQueue::begin();
+  MARK_BOOT_RAM("AbsQueue");
   AbsWifi::prepare();
+  MARK_BOOT_RAM("AbsWifi");
 #endif
 
   switch (gpio.getWakeupReason()) {
@@ -793,13 +889,20 @@ void setup() {
   }
 
   switchTo<BootActivity>(render, input);
+  MARK_BOOT_RAM("BootActivity");
   waitForPowerRelease();
+#if INX_LOOP_STALL_REPORT
+  startLoopStallReport();
+#endif
 }
 
 /**
  * @brief All activity loop.
  */
 void loop() {
+#if INX_LOOP_STALL_REPORT
+  gLoopBeatMs.store(millis());
+#endif
   syncStickyPowerButtonMode();
   gpio.update();
   logButtonEdges();

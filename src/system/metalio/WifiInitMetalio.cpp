@@ -46,6 +46,17 @@ void onDisconnected(void*, esp_event_base_t, int32_t, void* data) {
                     static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)));
 }
+
+/** Logs hotspot clients joining, leaving and getting an address, with the RAM left. */
+void onApEvent(void*, esp_event_base_t base, int32_t id, void*) {
+  const char* what = base == IP_EVENT                       ? "client got an IP"
+                     : id == WIFI_EVENT_AP_STACONNECTED    ? "client joined"
+                     : id == WIFI_EVENT_AP_STADISCONNECTED ? "client left"
+                                                           : "event";
+  INX_SERIAL.printf("[%lu] [WIFI][AP] %s: internal RAM %u free (largest %u)\n", millis(), what,
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+}
 }  // namespace
 
 namespace {
@@ -74,6 +85,9 @@ esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* config) {
   if (!handlerAdded) {
     handlerAdded =
         esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, onDisconnected, nullptr) == ESP_OK;
+    esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_AP_STACONNECTED, onApEvent, nullptr);
+    esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_AP_STADISCONNECTED, onApEvent, nullptr);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_ASSIGNED_IP_TO_CLIENT, onApEvent, nullptr);
   }
   INX_SERIAL.printf("[%lu] [WIFI] init: internal RAM %u free (largest %u, DMA %u)\n", millis(),
                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
