@@ -254,10 +254,17 @@ uint32_t bestRate(uint32_t) { return isConnected() ? CHIP_RATE : 0; }
 
 bool MetalioMicrophone::begin(uint32_t sampleRate) {
   std::lock_guard<std::mutex> guard(routeLock);
-  if (sampleRate != CHIP_RATE || !isConnected() || rate.load() || capturing || !MetalioHeadphones::speakerRoute() ||
-      MetalioHeadphones::holdOutput())
+  error_ = nullptr;
+  if (sampleRate != CHIP_RATE || !isConnected()) {
+    error_ = "Audio chip not ready";
     return false;
+  }
+  if (rate.load() || capturing || !MetalioHeadphones::speakerRoute() || MetalioHeadphones::holdOutput()) {
+    error_ = "Stop playback and use speaker mode";
+    return false;
+  }
   capturing = metalio_audio::enableInput();
+  if (!capturing) error_ = metalio_audio::inputError();
   return capturing;
 }
 

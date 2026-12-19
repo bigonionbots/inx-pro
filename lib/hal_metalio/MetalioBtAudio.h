@@ -64,6 +64,8 @@ void stopI2s();
 bool enableInput();
 int readInput(int16_t* samples, size_t count, uint32_t timeoutMs);
 void disableInput();
+/** Why the last enableInput() failed, for the user; nullptr if it did not. */
+const char* inputError();
 
 /**
  * Writes interleaved stereo frames (left/right int32, audio in the top 16 bits). Blocks while the

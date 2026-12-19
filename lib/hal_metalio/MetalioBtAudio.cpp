@@ -206,18 +206,32 @@ bool startI2s(const uint32_t sampleRate) {
   return true;
 }
 
+const char* g_inputError = nullptr;
+
 bool enableInput() {
   // The RX channel joins the TX channel's port; the driver shares BCLK/WS (full duplex) because the
   // configurations match. It needs the TX channel's rate, so the output must have been set up.
+  g_inputError = nullptr;
   if (g_rxEnabled) return true;
-  if (!g_tx || !g_rate) return false;
+  if (!g_tx || !g_rate) {
+    g_inputError = "Audio output not ready";
+    return false;
+  }
   i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
-  chan.dma_desc_num = 4;  // 4 x 128 frames x 8 bytes = 4 KB, 32 ms at 16 kHz; readInput() reads 128 frames
+  // Only the microphone slot, 16 bits: 6 x 128 frames x 2 bytes = 1.5 KB of internal DMA RAM for
+  // 48 ms at 16 kHz (both 32-bit slots took 4 KB, which a long Wi-Fi session leaves no room for).
+  chan.dma_desc_num = 6;
   chan.dma_frame_num = 128;
   esp_err_t err = i2s_new_channel(&chan, nullptr, &g_rx);
   const char* stage = "rx new";
   if (err == ESP_OK) {
-    const i2s_std_config_t std = stdConfig(g_rate);
+    // BH1098 mode 1: left is the microphone, right the playback reference. Frames stay 2 x 32 bits
+    // so the channel shares BCLK/WS with the output (full duplex); the 16 bits are the slot's top.
+    i2s_std_config_t std = stdConfig(g_rate);
+    std.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
+    std.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_32BIT;
+    std.slot_cfg.ws_width = 32;
+    std.slot_cfg.slot_mask = I2S_STD_SLOT_LEFT;
     stage = "rx init";
     err = i2s_channel_init_std_mode(g_rx, &std);
   }
@@ -228,6 +242,7 @@ bool enableInput() {
   if (err != ESP_OK) {
     INX_SERIAL.printf("[%lu] [BTAUDIO] I2S %s: %s (free internal %u)\n", millis(), stage, esp_err_to_name(err),
                       static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
+    g_inputError = err == ESP_ERR_NO_MEM ? "Not enough memory for the microphone" : "Microphone failed to start";
     releaseInput();
     return false;
   }
@@ -237,15 +252,16 @@ bool enableInput() {
 
 void disableInput() { releaseInput(); }
 
+const char* inputError() { return g_inputError; }
+
 int readInput(int16_t* samples, size_t count, uint32_t timeoutMs) {
   if (!g_rx || !g_rxEnabled) return -1;
-  // BH1098 mode 1: left is the microphone, right is the playback reference.
-  int32_t slots[128 * 2];
+  // The microphone slot only (enableInput()), 16 bits; x16 as before (it was the slot's 32 bits >> 12).
   size_t bytes = 0;
-  i2s_channel_read(g_rx, slots, std::min<size_t>(count, 128) * 8, &bytes, timeoutMs);
-  const size_t frames = bytes / 8;
+  i2s_channel_read(g_rx, samples, count * sizeof(int16_t), &bytes, timeoutMs);
+  const size_t frames = bytes / sizeof(int16_t);
   for (size_t i = 0; i < frames; ++i) {
-    samples[i] = static_cast<int16_t>(std::clamp<int32_t>(slots[2 * i] >> 12, -32768, 32767));
+    samples[i] = static_cast<int16_t>(std::clamp<int32_t>(static_cast<int32_t>(samples[i]) * 16, -32768, 32767));
   }
   return static_cast<int>(frames);
 }

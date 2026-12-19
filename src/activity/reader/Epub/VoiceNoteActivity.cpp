@@ -324,7 +324,8 @@ void VoiceNoteActivity::render() {
   renderer.rectangle.fill(centerX - 230, centerY - 185, 460, 380, false);
   if (unavailable_) {
 #if INX_AUDIO_OUTPUT_BH1098
-    label(centerY - 155, "Stop playback and use speaker mode");
+    const char* why = microphone_.lastError();
+    label(centerY - 155, why ? why : "Recorder unavailable");
 #else
     label(centerY - 155, "Recorder unavailable");
 #endif
