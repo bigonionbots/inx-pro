@@ -127,6 +127,7 @@ void HalGPIO::serviceTouchGestures() {
 
   float sx = 0.0f, sy = 0.0f, ex = 0.0f, ey = 0.0f;
   if (touchGesture.wasSwipe(sx, sy, ex, ey)) {
+    INX_SERIAL.printf("[METALIO][TOUCH] swipe start=(%.3f,%.3f) end=(%.3f,%.3f)\n", sx, sy, ex, ey);
     touchSwipeStartNx = sx;
     touchSwipeStartNy = sy;
     const float dx = ex - sx;

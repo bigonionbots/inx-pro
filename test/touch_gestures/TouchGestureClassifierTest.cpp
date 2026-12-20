@@ -36,8 +36,9 @@ struct TouchInput {
 };
 
 void gesture(int width, int height, float dx, float dy, bool expectTap, bool expectSwipe,
-             bool returnToStart = false, bool backendEligible = true, unsigned long duration = 150) {
-  TouchGestureClassifier classifier;
+             bool returnToStart = false, bool backendEligible = true, unsigned long duration = 150,
+             int minimumSwipePx = TouchGestureClassifier::swipeMinPx) {
+  TouchGestureClassifier classifier(minimumSwipePx);
   TouchInput input;
   input.down = input.pressed = true;
   classifier.update(input, width, height);
@@ -86,6 +87,10 @@ void gesture(int width, int height, float dx, float dy, bool expectTap, bool exp
 }
 
 int main() {
+  // Metalio should keep ordinary finger drift as a tap while preserving swipes.
+  gesture(1216, 684, 40, 0, true, false, false, true, 150, 60);
+  gesture(1216, 684, 0, -59, true, false, false, true, 150, 60);
+  gesture(1216, 684, 0, 80, false, true, false, true, 150, 60);
   for (const int width : {480, 800, 960}) {
     for (const int height : {480, 800, 1280}) {
       gesture(width, height, 0, 0, true, false);

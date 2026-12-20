@@ -113,7 +113,9 @@ class HalGPIO {
 
  private:
   InputManager inputMgr;
-  TouchGestureClassifier touchGesture;
+  // A finger rolling off this panel can drift well past the shared 20 px
+  // threshold. Match InputManager's tap/swipe boundary on Metalio.
+  TouchGestureClassifier touchGesture{60};
 
   uint8_t touchPressedEvents = 0;
   uint8_t touchReleasedEvents = 0;

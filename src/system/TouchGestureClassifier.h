@@ -11,6 +11,8 @@ class TouchGestureClassifier {
   static constexpr int tapSlopPx = swipeMinPx - 1;
   static constexpr unsigned long swipeMaxMs = 700;
 
+  explicit TouchGestureClassifier(int minimumSwipePx = swipeMinPx) : minimumSwipePx_(minimumSwipePx) {}
+
   template <typename Input>
   void update(const Input& input, int width, int height) {
     tap_ = false;
@@ -41,7 +43,7 @@ class TouchGestureClassifier {
       const long dx = std::lround(std::fabs(endX_ - startX_) * width);
       const long dy = std::lround(std::fabs(endY_ - startY_) * height);
       swipe_ = (backendTap || backendSwipe) && input.lastTouchHeldMs() <= swipeMaxMs &&
-               (dx >= swipeMinPx || dy >= swipeMinPx);
+               (dx >= minimumSwipePx_ || dy >= minimumSwipePx_);
       tap_ = backendTap && !moved_ && !swipe_;
     }
     active_ = false;
@@ -67,10 +69,11 @@ class TouchGestureClassifier {
   void sample(float x, float y, int width, int height) {
     endX_ = x;
     endY_ = y;
-    if (std::lround(std::fabs(x - startX_) * width) > tapSlopPx ||
-        std::lround(std::fabs(y - startY_) * height) > tapSlopPx) moved_ = true;
+    if (std::lround(std::fabs(x - startX_) * width) >= minimumSwipePx_ ||
+        std::lround(std::fabs(y - startY_) * height) >= minimumSwipePx_) moved_ = true;
   }
 
+  int minimumSwipePx_;
   bool active_ = false;
   bool moved_ = false;
   bool tap_ = false;
