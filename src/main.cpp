@@ -50,6 +50,7 @@
 #include "activity/system/BootActivity.h"
 #include "activity/system/SleepActivity.h"
 #include "activity/util/KeyboardEntryActivity.h"
+#include "network/DnsFallback.h"
 #include "activity/util/FullScreenMessageActivity.h"
 #include "DeviceRuntime.h"
 #include "state/ReaderSetting.h"
@@ -873,6 +874,7 @@ void setup() {
   DeviceRuntime::initialize(gpio);
 
   sdCardAvailable = SdMan.begin();
+  DnsFallback::begin();  // public DNS behind the network's (phone hotspots that do not answer)
 #if FREEINK_CAP_USB_MSC
   UsbSessionTrace::reportPrevious();
 #endif
