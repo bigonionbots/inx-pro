@@ -777,6 +777,16 @@ void ChapterHtmlSlimParser::processImageElement(const char** atts) {
   if (src.empty()) {
     return;
   }
+  // Inside a page-sized <svg>: width/height are viewBox units, which only give the shape. Scale to fill
+  // the text area (up or down), keeping that shape; a small cover image is enlarged to the page.
+  if (pageFillSvgDepth_ >= 0 && explicitWidth > 0 && explicitHeight > 0) {
+    const int areaWidth = std::max(1, static_cast<int>(viewportWidth));
+    const int areaHeight = std::max(1, static_cast<int>(viewportHeight));
+    const float fill = std::min(static_cast<float>(areaWidth) / explicitWidth,
+                                static_cast<float>(areaHeight) / explicitHeight);
+    explicitWidth = std::max(1, static_cast<int>(explicitWidth * fill));
+    explicitHeight = std::max(1, static_cast<int>(explicitHeight * fill));
+  }
   if (isKnownHiddenFallbackImageClass(classAttr)) {
     return;
   }
@@ -2152,6 +2162,17 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
   std::string styleAttr;
   std::string tagLower;
   extractSelectorAttributes(name, atts, tagLower, classAttr, idAttr, styleAttr);
+  // An <svg> sized to the whole page (Calibre's cover page: width="100%" height="100%" and a viewBox
+  // in the image's own units): the <image> inside is meant to fill the page, not to keep the viewBox size.
+  if (self->pageFillSvgDepth_ < 0 && (tagLower == "svg" || tagLower == "svg:svg") && atts != nullptr) {
+    bool fullWidth = false;
+    bool fullHeight = false;
+    for (int i = 0; atts[i]; i += 2) {
+      if (strcmp(atts[i], "width") == 0 && strcmp(atts[i + 1], "100%") == 0) fullWidth = true;
+      if (strcmp(atts[i], "height") == 0 && strcmp(atts[i + 1], "100%") == 0) fullHeight = true;
+    }
+    if (fullWidth && fullHeight) self->pageFillSvgDepth_ = self->depth;
+  }
   if (self->collectAnchors_ && !idAttr.empty()) {
     if (!self->pendingAnchors_.empty()) self->pendingAnchors_.push_back(' ');
     self->pendingAnchors_ += idAttr;
@@ -2528,6 +2549,10 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
  */
 void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* name) {
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
+  if (self->pageFillSvgDepth_ >= 0 && self->depth - 1 == self->pageFillSvgDepth_ &&
+      (strcmp(name, "svg") == 0 || strcmp(name, "svg:svg") == 0)) {
+    self->pageFillSvgDepth_ = -1;
+  }
 
   if (strcmp(name, "li") == 0) {
     self->pendingListMarker_ = false;

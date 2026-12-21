@@ -51,6 +51,8 @@ class ChapterHtmlSlimParser {
   std::function<void()> popupFn;
 
   int depth = 0;
+  /** Depth of an <svg> sized 100% x 100% (a Calibre-style cover page), or -1: its <image> fills the page. */
+  int pageFillSvgDepth_ = -1;
   int skipUntilDepth = INT_MAX;
   int boldUntilDepth = INT_MAX;
   int italicUntilDepth = INT_MAX;

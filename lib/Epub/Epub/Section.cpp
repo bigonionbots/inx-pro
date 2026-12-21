@@ -29,8 +29,8 @@ namespace {
 
 
 
-// 107: SVG <image> elements are now laid out as images.
-constexpr uint8_t SECTION_FILE_VERSION = 107;
+// 107: SVG <image> elements are now laid out as images. 108: an SVG cover page fills the page.
+constexpr uint8_t SECTION_FILE_VERSION = 108;
 
 
 constexpr uint32_t HEADER_SIZE = sizeof(uint8_t) + sizeof(int) + sizeof(float) + sizeof(float) + sizeof(bool) +
