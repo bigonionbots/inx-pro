@@ -597,7 +597,10 @@ void PageImage::renderImage(GfxRenderer& renderer, const int fontId, const int x
   }
 
   if (effectiveImageMode == ImageRenderMode::TwoBit && isLsbPass) {
-    constexpr size_t kMaxGrayscaleCapturePixels = 400000;
+    // Up to a whole panel (2 bits a pixel, PSRAM): a fixed 400k, sized for 800x480 panels, sent
+    // full-page images on larger ones (the Metalio's) through a second full decode for the MSB pass.
+    const size_t kMaxGrayscaleCapturePixels = std::max<size_t>(
+        400000, static_cast<size_t>(renderer.getPanelWidth()) * static_cast<size_t>(renderer.getPanelHeight()));
     const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
     const size_t needed = (pixelCount + 3) / 4;
     if (pixelCount > 0 && pixelCount <= kMaxGrayscaleCapturePixels) {

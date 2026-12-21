@@ -8,6 +8,7 @@
 #include <Arduino.h>
 #include <HardwareSerial.h>
 #include <SDCardManager.h>
+#include <esp_heap_caps.h>
 
 #include <algorithm>
 #include <cmath>
@@ -427,12 +428,19 @@ bool ImageRender::displayGrayscale(int x, int y, int width, int height, const Op
     ImageDisplayCache::captureTwoBitPlane(renderer_, x, y, width, height, isMsbPlane);
   };
 
-  constexpr size_t kMaxCapturePixels = 400000;
+  // Up to a whole panel, in PSRAM (a full-page image on the Metalio is ~160 KB of levels).
+  const size_t kMaxCapturePixels = std::max<size_t>(
+      400000, static_cast<size_t>(renderer_.getPanelWidth()) * static_cast<size_t>(renderer_.getPanelHeight()));
   const size_t capturePixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
   bool rendered = false;
   if (format_ != Format::Bitmap && capturePixelCount > 0 && capturePixelCount <= kMaxCapturePixels) {
     const size_t neededBytes = (capturePixelCount + 3) / 4;
-    std::unique_ptr<uint8_t[]> captureBuffer(new (std::nothrow) uint8_t[neededBytes]);
+    struct PsramFree {
+      void operator()(uint8_t* p) const { heap_caps_free(p); }
+    };
+    std::unique_ptr<uint8_t, PsramFree> captureBuffer(
+        static_cast<uint8_t*>(heap_caps_malloc(neededBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+    if (!captureBuffer) captureBuffer.reset(static_cast<uint8_t*>(heap_caps_malloc(neededBytes, MALLOC_CAP_8BIT)));
     if (captureBuffer) {
       JpegLevelCapture capture;
       capture.values = captureBuffer.get();
