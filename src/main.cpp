@@ -59,6 +59,7 @@
 #if INX_HAS_AUDIO_MODULE
 #include "abs/AbsClient.h"
 #include "abs/AbsCovers.h"
+#include "abs/AbsDownloader.h"
 #include "abs/AbsMatch.h"
 #include "abs/AbsQueue.h"
 #include "abs/AbsWifi.h"
@@ -1062,6 +1063,7 @@ void loop() {
   const bool inputActivity =
       !listeningLocked && (bleActivity || gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity());
 #if INX_HAS_AUDIO_MODULE
+  if (inputActivity) AbsDownloader::noteUserInput();  // its card writes give way while in use
 #if FREEINK_CAP_USB_MSC
   // A USB File Transfer session owns the SD card: the audio services, which read and write it, wait.
   if (!UsbFileTransferActivity::storageInUse()) {

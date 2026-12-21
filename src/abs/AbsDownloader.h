@@ -46,6 +46,11 @@ bool start(const Abs::ItemDetail& item, std::string& error);
 void pause();
 /** Writes downloaded chunks to the card. Main loop, while the download screen is open. */
 void service();
+/**
+ * A tap or button press, from the main loop: card writes wait until the device has been left alone
+ * for a moment, so the screen gets the card while it is being used. Any task.
+ */
+void noteUserInput();
 /** Main loop, before USB detaches the volume. Flush the open file's directory entry too. */
 bool syncForUsb();
 Status status();

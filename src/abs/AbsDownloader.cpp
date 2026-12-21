@@ -48,6 +48,12 @@ constexpr int SLOTS = 12;
  * covers, chapters) wait for at most one piece (~35 ms) rather than a whole buffer.
  */
 constexpr size_t WRITE_PIECE_BYTES = 32 * 1024;
+/**
+ * Even one piece at a time, a card kept busy made every screen lag (fonts, covers and chapters are
+ * read from it as the screen draws): writes wait this long after the last tap or button press.
+ */
+constexpr uint32_t INPUT_HOLDOFF_MS = 2500;
+std::atomic<uint32_t> lastInputMs{0};
 constexpr uint32_t SPEED_WINDOW_MS = 3000;
 constexpr int HTTP_TIMEOUT_MS = 15000;
 /** Reconnects in a row without getting any data, before the download stops with the error. */
@@ -100,6 +106,7 @@ std::atomic<uint32_t> statNetBytes{0};    // bytes those reads returned
 std::atomic<uint32_t> statSlotWaitUs{0};  // waiting for a free buffer (the card is behind)
 std::atomic<uint32_t> statSdUs{0};     // the writer, in card writes
 std::atomic<uint32_t> statSdBytes{0};  // bytes those writes put on the card
+std::atomic<uint32_t> statHoldUs{0};   // the writer, held back for input (not in statSdUs)
 // Main loop only.
 uint32_t statWindowStartMs = 0;
 uint64_t statWindowStartBytes = 0;
@@ -126,12 +133,13 @@ void logWindow(const uint64_t doneBytes) {
   const uint64_t written = doneBytes - statWindowStartBytes;
   const uint32_t sdUs = statSdUs.exchange(0);
   const uint32_t sdBytes = statSdBytes.exchange(0);
+  const uint32_t holdUs = statHoldUs.exchange(0);
   AudioModule::logf(
       "DL %us: %u KB/s | net %u.%us busy (%u KB/s reading), buffer wait %u.%us | SD %u.%us busy (%u KB/s), "
-      "loop gap max %u ms, backlog max %u/%d",
+      "held for input %u.%us, loop gap max %u ms, backlog max %u/%d",
       static_cast<unsigned>((windowMs + 500) / 1000), kbPerSecond(written, static_cast<uint64_t>(windowMs) * 1000),
       tenths(netUs) / 10, tenths(netUs) % 10, kbPerSecond(netBytes, netUs), tenths(waitUs) / 10, tenths(waitUs) % 10,
-      tenths(sdUs) / 10, tenths(sdUs) % 10, kbPerSecond(sdBytes, sdUs),
+      tenths(sdUs) / 10, tenths(sdUs) % 10, kbPerSecond(sdBytes, sdUs), tenths(holdUs) / 10, tenths(holdUs) % 10,
       static_cast<unsigned>(statMaxGapMs), static_cast<unsigned>(statMaxBacklog), SLOTS);
   statWindowStartMs = now;
   statWindowStartBytes = doneBytes;
@@ -140,6 +148,7 @@ void logWindow(const uint64_t doneBytes) {
 }
 
 void setError(const std::string& error) {
+  AudioModule::logf("DL: failed: %s", error.c_str());
   xSemaphoreTake(lock, portMAX_DELAY);
   current.failed = true;
   current.error = error;
@@ -355,6 +364,12 @@ bool writeSlot(const Slot& slot) {
     if (!file.seekSet(slot.offset)) return false;
   }
   for (size_t done = 0; done < slot.length;) {
+    // Not while the device is in use; a stop goes ahead, so pause() is not kept waiting.
+    if (millis() - lastInputMs.load() < INPUT_HOLDOFF_MS) {
+      const int64_t holdStartUs = esp_timer_get_time();
+      while (millis() - lastInputMs.load() < INPUT_HOLDOFF_MS && !stopRequested) vTaskDelay(pdMS_TO_TICKS(50));
+      statHoldUs += elapsedUs(holdStartUs);
+    }
     const size_t piece = slot.length - done < WRITE_PIECE_BYTES ? slot.length - done : WRITE_PIECE_BYTES;
     {
       SdIoMutex::Lock sdLock;
@@ -378,8 +393,11 @@ void writerTask(void*) {
     }
     const Slot& slot = slots[slotIndex];
     const int64_t writeStartUs = esp_timer_get_time();
+    const uint32_t holdBeforeUs = statHoldUs.load();
     const bool ok = writeSlot(slot);
-    statSdUs += elapsedUs(writeStartUs);
+    const uint32_t heldUs = statHoldUs.load() - holdBeforeUs;  // unless the log window took it meanwhile
+    const uint32_t spentUs = elapsedUs(writeStartUs);
+    statSdUs += spentUs > heldUs ? spentUs - heldUs : 0;
     statSdBytes += static_cast<uint32_t>(slot.length);
     const size_t length = slot.length;
     const int track = slot.track;
@@ -570,6 +588,8 @@ void pause() {
  * Called with the SD lock held (USB takes the card): not writeLock, which the writer holds while it
  * waits for the SD lock. The writer touches `file` only under the SD lock, so it is not mid-write.
  */
+void noteUserInput() { lastInputMs = millis(); }
+
 bool syncForUsb() {
   SdIoMutex::Lock sdLock;
   return fileTrack < 0 || file.sync();
@@ -615,6 +635,7 @@ void service() {
         meta.complete = true;
         AbsLocal::write(meta);
       }
+      AudioModule::logf("DL: %s \"%s\"", taskFinished ? "finished" : "stopped", meta.title.c_str());
       xSemaphoreTake(lock, portMAX_DELAY);
       current.active = false;
       current.done = taskFinished;
