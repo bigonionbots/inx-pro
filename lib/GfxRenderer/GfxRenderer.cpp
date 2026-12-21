@@ -401,7 +401,23 @@ void GfxRenderer::invertRect(const DisplayRegion& region) const {
   }
 }
 
+namespace {
+// FullHeightScope: per task, so a bar drawing its rows never changes the height another task lays out in.
+thread_local bool tFullHeight = false;
+}  // namespace
+
+GfxRenderer::FullHeightScope::FullHeightScope() : previous(tFullHeight) { tFullHeight = true; }
+GfxRenderer::FullHeightScope::~FullHeightScope() { tFullHeight = previous; }
+
+void GfxRenderer::paintOverlay() const {
+  if (!overlayPainter || bottomReserve <= 0 || renderMode != BW) return;
+  FullHeightScope fullHeight;
+  overlayPainter(*this);
+}
+
 void GfxRenderer::displayBuffer(const HalDisplay::RefreshMode refreshMode) const {
+  std::lock_guard<std::recursive_mutex> guard(displayMutex);
+  paintOverlay();
   display.displayBuffer(refreshMode);
 }
 
@@ -410,12 +426,17 @@ void GfxRenderer::displayWindow(const DisplayRegion& region, const HalDisplay::R
   uint16_t y = 0;
   uint16_t width = 0;
   uint16_t height = 0;
+  std::lock_guard<std::recursive_mutex> guard(displayMutex);
+  // A window reaching into the bottom reserve shows the bar as it is now, not the rows under it.
+  if (bottomReserve > 0 && region.y + region.height > getScreenHeight()) paintOverlay();
   if (mapDisplayRegion(region, &x, &y, &width, &height)) {
     display.displayWindow(x, y, width, height, refreshMode);
   }
 }
 
 void GfxRenderer::displayBufferAsync(const HalDisplay::RefreshMode refreshMode) const {
+  std::lock_guard<std::recursive_mutex> guard(displayMutex);
+  paintOverlay();
   display.displayBufferAsync(refreshMode);
 }
 
@@ -465,6 +486,12 @@ int GfxRenderer::getScreenWidth() const {
 }
 
 int GfxRenderer::getScreenHeight() const {
+  const int full = getFullScreenHeight();
+  if (bottomReserve <= 0 || tFullHeight) return full;
+  return full - bottomReserve;
+}
+
+int GfxRenderer::getFullScreenHeight() const {
   switch (orientation) {
     case Portrait:
     case PortraitInverted:

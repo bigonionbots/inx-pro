@@ -325,13 +325,39 @@ bool MappedInputManager::readTouchTapNative(float& nx, float& ny) const {
 void MappedInputManager::mapNativeTouchToScreen(const GfxRenderer& renderer, const float nativeNx,
                                                 const float nativeNy, float& nx, float& ny) const {
   inx::touch::nativeToScreen(renderer.getOrientation(), nativeNx, nativeNy, nx, ny);
+  // A bottom reserve (the audio bar): screens multiply ny by getScreenHeight(), which leaves it out.
+  if (renderer.getBottomReserve() > 0 && renderer.getScreenHeight() > 0) {
+    ny = ny * static_cast<float>(renderer.getFullScreenHeight()) / static_cast<float>(renderer.getScreenHeight());
+  }
   nx = std::max(0.0f, std::min(1.0f, nx));
   ny = std::max(0.0f, std::min(1.0f, ny));
 }
 
+bool MappedInputManager::takeTapInBottomReserve(const GfxRenderer& renderer, int& x, int& y) const {
+  if (renderer.getBottomReserve() <= 0) return false;
+  float nativeNx = 0.0f;
+  float nativeNy = 0.0f;
+  if (!readTouchTapNative(nativeNx, nativeNy)) return false;
+  float nx = 0.0f;
+  float ny = 0.0f;
+  inx::touch::nativeToScreen(renderer.getOrientation(), nativeNx, nativeNy, nx, ny);
+  x = static_cast<int>(std::max(0.0f, std::min(1.0f, nx)) * renderer.getScreenWidth());
+  y = static_cast<int>(std::max(0.0f, std::min(1.0f, ny)) * renderer.getFullScreenHeight());
+  if (y >= renderer.getScreenHeight()) return true;
+  // Not in the bar: the screen reads it as usual.
+  pendingTouchNx_ = nativeNx;
+  pendingTouchNy_ = nativeNy;
+  pendingTouchTap_ = true;
+  return false;
+}
+
 void MappedInputManager::mapScreenTouchToNative(const GfxRenderer& renderer, const float screenNx,
                                                 const float screenNy, float& nx, float& ny) const {
-  inx::touch::screenToNative(renderer.getOrientation(), screenNx, screenNy, nx, ny);
+  float fullNy = screenNy;
+  if (renderer.getBottomReserve() > 0 && renderer.getFullScreenHeight() > 0) {
+    fullNy = screenNy * static_cast<float>(renderer.getScreenHeight()) / static_cast<float>(renderer.getFullScreenHeight());
+  }
+  inx::touch::screenToNative(renderer.getOrientation(), screenNx, fullNy, nx, ny);
   nx = std::max(0.0f, std::min(1.0f, nx));
   ny = std::max(0.0f, std::min(1.0f, ny));
 }

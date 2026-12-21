@@ -92,6 +92,7 @@ class AudioPlayerActivity final : public Activity {
     Forget,
     ResetAudioChip,  ///< power-cycle the board's audio chip (BH1098)
     Connect,
+    CloseBook,  ///< stop and unload what is playing (the audio bar goes with it)
   };
 
   struct Target {

@@ -107,6 +107,11 @@ class MappedInputManager {
 #endif
   /** Consumes a tap and converts the shared page-header back icon into a Back edge. */
   bool consumeHeaderBackTap(const GfxRenderer& renderer) const;
+  /**
+   * A tap in the renderer's bottom reserve (the audio bar): true and where, in full-screen
+   * coordinates, and the tap is used up. A tap elsewhere is left for the screen. Main loop.
+   */
+  bool takeTapInBottomReserve(const GfxRenderer& renderer, int& x, int& y) const;
   /** Injects one Back press/release edge for a touch-driven header action. */
   void injectButtonEdge(Button button) const;
   /** Consumes only a synthetic press edge; does not read the corresponding GPIO button. */

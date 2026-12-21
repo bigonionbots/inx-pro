@@ -51,6 +51,7 @@
 #include "activity/system/SleepActivity.h"
 #include "activity/util/KeyboardEntryActivity.h"
 #include "network/DnsFallback.h"
+#include "system/AudioBar.h"
 #include "activity/util/FullScreenMessageActivity.h"
 #include "DeviceRuntime.h"
 #include "state/ReaderSetting.h"
@@ -445,6 +446,8 @@ void switchTo(Args&&... args) {
 #ifdef SIMULATOR
   INX_SERIAL.printf("[%lu] [SIM] Activity: %s\n", millis(), currentActivity->getName());
 #endif
+  // The audio bar keeps its rows (or gives them back) before the screen lays out its first frame.
+  AudioBar::beforeEnter(currentActivity);
   currentActivity->onEnter();
 }
 
@@ -926,6 +929,9 @@ void setup() {
       break;
   }
 
+#if INX_HAS_AUDIO_MODULE
+  AudioBar::begin(renderer, [] { onGoToAudiobooks(); });
+#endif
   switchTo<BootActivity>(render, input);
   MARK_BOOT_RAM("BootActivity");
   waitForPowerRelease();
@@ -1123,6 +1129,14 @@ void loop() {
     delay(10);
     return;
   }
+#if INX_HAS_AUDIO_MODULE
+  // The audio bar: its taps never reach the screen; its rows follow play/pause and the cover.
+  if (AudioBar::handleInput(input)) {
+    delay(10);
+    return;
+  }
+  AudioBar::service();
+#endif
 
   if (currentActivity) {
     Activity* activityBeforeLoop = currentActivity;

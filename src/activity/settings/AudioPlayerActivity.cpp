@@ -456,6 +456,10 @@ void AudioPlayerActivity::run(const Action action, const int index) {
     case Action::ShowStats:
       onGoToListeningStats();
       return;
+    case Action::CloseBook:
+      AudioPlayer::stop();
+      showView(View::Books);
+      return;
     case Action::ShowAudioModule:
       onGoToAudioModule();
       return;
@@ -1123,6 +1127,8 @@ void AudioPlayerActivity::renderMenu(int y) {
   row("Audiobookshelf", Action::ShowAudiobookshelf);
   row("Listening stats", Action::ShowStats);
   row("Audio output", Action::ShowOutput);
+  // Unloads the book or album: until then the audio bar stays on every other screen.
+  if (AudioPlayer::view().open) row(AudioPlayer::view().music ? "Close album" : "Close book", Action::CloseBook);
 #if !INX_AUDIO_OUTPUT_BH1098
   row("Audio module", Action::ShowAudioModule);
 #endif

@@ -148,33 +148,13 @@ bool isInCaret(const int tapX, const int tapY, const int trackY, const bool righ
          tapY >= trackY - lightCaretTouchHeight / 2 && tapY < trackY + lightCaretTouchHeight / 2;
 }
 
-int playButtonX(const int width) { return width - lightButtonRightMargin - lightButtonSize; }
-int playerButtonX(const int width) { return playButtonX(width) - lightButtonGap - lightButtonSize; }
+// Playback lives in the audio bar at the bottom (AudioBar); the Sound section keeps the player button
+// and the volume.
+int playerButtonX(const int width) { return width - lightButtonRightMargin - lightButtonSize; }
 int soundButtonY() { return soundTop() + lightButtonY; }
 
 bool inButton(const int tapX, const int tapY, const int x, const int y) {
   return tapX >= x && tapX < x + lightButtonSize && tapY >= y && tapY < y + lightButtonSize;
-}
-
-/** Play (a triangle) or pause (two bars), drawn in a lightButtonSize box. */
-void drawPlayPause(const GfxRenderer& renderer, const int x, const int y, const bool showPlay) {
-  const int inset = lightButtonSize / 5;
-  const int top = y + inset;
-  const int height = lightButtonSize - 2 * inset;
-  if (showPlay) {
-    const int left = x + inset + 2;
-    const int width = lightButtonSize - 2 * inset;
-    for (int row = 0; row < height; ++row) {
-      const int fromCentre = row < height / 2 ? row : height - 1 - row;
-      const int length = width * (2 * fromCentre + 1) / height;
-      renderer.line.render(left, top + row, left + length, top + row, true);
-    }
-  } else {
-    const int bar = lightButtonSize / 5;
-    renderer.rectangle.fill(x + inset, top, bar, height, static_cast<int>(GfxRenderer::FillTone::Ink), true);
-    renderer.rectangle.fill(x + lightButtonSize - inset - bar, top, bar, height,
-                            static_cast<int>(GfxRenderer::FillTone::Ink), true);
-  }
 }
 
 void saveLightPreferences() {
@@ -336,7 +316,6 @@ void LightDrawer::render() const {
     const int soundTitleY = top + titleY;
     drawerRenderer.text.render(titleFont, Menu::leftMargin, soundTitleY, "Sound", true, EpdFontFamily::BOLD);
     drawerRenderer.bitmap.icon(Headphones, playerButtonX(width), soundButtonY(), lightButtonSize, lightButtonSize);
-    drawPlayPause(drawerRenderer, playButtonX(width), soundButtonY(), view.paused || view.finished);
     drawerRenderer.text.render(labelFont, 20, volumeLabelY(), "Volume", true);
     const std::string volumeValue = std::to_string(view.volume) + "%";
     const int volumeValueWidth = drawerRenderer.text.getWidth(labelFont, volumeValue.c_str());
@@ -461,10 +440,6 @@ LightDrawer::Action LightDrawer::handleTap(const int tapX, const int tapY) const
 #if INX_HAS_AUDIO_MODULE
   if (soundSection && tapY >= soundTop()) {
     const int width = drawerRenderer.getScreenWidth();
-    if (inButton(tapX, tapY, playButtonX(width), soundButtonY())) {
-      AudioPlayer::togglePause();
-      return Action::Opened;
-    }
     if (inButton(tapX, tapY, playerButtonX(width), soundButtonY())) {
       open = false;
       frameRestorePending = true;

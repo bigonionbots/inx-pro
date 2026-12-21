@@ -11,6 +11,7 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -59,6 +60,12 @@ class GfxRenderer {
   RenderMode renderMode;
   Orientation orientation;
   bool darkMode = false;
+  /** Rows at the bottom kept for a system bar (the audio bar): getScreenHeight() leaves them out. */
+  int bottomReserve = 0;
+  void (*overlayPainter)(const GfxRenderer&) = nullptr;
+  /** Frames and partial refreshes go out one at a time (a screen's display task, the bar's own updates). */
+  mutable std::recursive_mutex displayMutex;
+  void paintOverlay() const;
   bool imageRendering = false;
   bool deferImageDecode = false;
   uint16_t panelWidth = HalDisplay::DISPLAY_WIDTH;
@@ -122,7 +129,36 @@ class GfxRenderer {
   bool shouldDeferImageDecode() const { return deferImageDecode; }
 
   int getScreenWidth() const;
+  /** The height screens lay out in: the whole screen less the bottom reserve (see setBottomReserve). */
   int getScreenHeight() const;
+  /** The whole screen's height, the bottom reserve included. */
+  int getFullScreenHeight() const;
+
+  /**
+   * Keeps `rows` at the bottom of the screen for a system bar: getScreenHeight() (and so every
+   * screen's layout, clipping and touch mapping) leaves them out, and the overlay painter draws them
+   * before each black-and-white frame goes out. 0 gives the screen back. Main loop, between screens.
+   */
+  void setBottomReserve(int rows) { bottomReserve = rows < 0 ? 0 : rows; }
+  int getBottomReserve() const { return bottomReserve; }
+  /** Draws the bottom reserve (inside a FullHeightScope); nullptr for none. */
+  void setOverlayPainter(void (*painter)(const GfxRenderer&)) { overlayPainter = painter; }
+  /**
+   * While it lives, on this task only, getScreenHeight() is the full height: the bar draws (and
+   * refreshes) its rows. Other tasks keep the reserved height.
+   */
+  class FullHeightScope {
+   public:
+    FullHeightScope();
+    ~FullHeightScope();
+    FullHeightScope(const FullHeightScope&) = delete;
+    FullHeightScope& operator=(const FullHeightScope&) = delete;
+
+   private:
+    bool previous;
+  };
+  /** Holds the display between a frame's drawing and its refresh (the bar updates its rows alone). */
+  std::unique_lock<std::recursive_mutex> lockDisplay() const { return std::unique_lock<std::recursive_mutex>(displayMutex); }
   /** Native (unrotated) panel dimensions, as reported by the display at begin(). */
   uint16_t getPanelWidth() const { return panelWidth; }
   uint16_t getPanelHeight() const { return panelHeight; }
