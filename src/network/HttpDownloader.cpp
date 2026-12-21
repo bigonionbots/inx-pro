@@ -33,6 +33,8 @@ bool HttpDownloader::fetchUrl(const std::string& url, Stream& outContent, const 
 #else
 
 #include <esp_http_client.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 extern "C" {
 extern esp_err_t esp_crt_bundle_attach(void* conf);
@@ -41,6 +43,7 @@ extern esp_err_t esp_crt_bundle_attach(void* conf);
 namespace {
 constexpr int kMaxRedirects = 5;
 constexpr int kReadChunk = 4096;
+constexpr unsigned long kYieldEveryMs = 100;  // the task watchdog's limit is seconds; a tick per 100 ms costs ~1%
 }  // namespace
 
 struct FetchCtx {
@@ -232,6 +235,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   if (result == OK) {
     std::unique_ptr<char[]> buffer(new (std::nothrow) char[kReadChunk]);
     if (!buffer) result = HTTP_ERROR;
+    unsigned long lastYieldMs = millis();
     while (result == OK) {
       if (cancelled()) {
         result = ABORTED;
@@ -252,6 +256,12 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       }
       downloaded += static_cast<size_t>(got);
       if (progress && total > 0) progress(downloaded, static_cast<size_t>(total));
+      // On a fast network every read returns at once and the loop never blocks: give the idle task its
+      // turn, or the task watchdog resets the device (IDLE0 starved by loopTask during an OPDS download).
+      if (millis() - lastYieldMs >= kYieldEveryMs) {
+        vTaskDelay(1);
+        lastYieldMs = millis();
+      }
     }
   }
   if (result == OK && total > 0 && downloaded != static_cast<size_t>(total)) {
