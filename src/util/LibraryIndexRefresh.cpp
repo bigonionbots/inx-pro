@@ -5,6 +5,7 @@
 #include <SDCardManager.h>
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/idf_additions.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
@@ -39,6 +40,10 @@ GfxRenderer* taskRenderer = nullptr;
 SemaphoreHandle_t drawLock = nullptr;
 int displayedProgress = -1;
 constexpr uint32_t stackSize = 16384;
+// The stack is in PSRAM: internal RAM is often too fragmented for 16 KB (after a book has been open,
+// the largest free block was 9 KB). The task suspends itself when done, and finish() deletes it from
+// the main loop, as vTaskDeleteWithCaps() should not be called by the task itself.
+TaskHandle_t task = nullptr;
 
 void clearFrame() {
   free(frame);
@@ -75,7 +80,7 @@ void LibraryIndexRefresh::start(GfxRenderer& renderer, Activity* currentScreen, 
   popup = true;
   screen = currentScreen;
 
-  const BaseType_t created = xTaskCreate(
+  const BaseType_t created = xTaskCreatePinnedToCoreWithCaps(
       [](void*) {
         LibraryIndex::indexAll([](int indexed, int count, const char*) {
           current = indexed;
@@ -105,14 +110,15 @@ void LibraryIndexRefresh::start(GfxRenderer& renderer, Activity* currentScreen, 
                                         [](const int processed, const char*) { current = processed; });
         }
         running = false;
-        vTaskDelete(nullptr);
+        vTaskSuspend(nullptr);
       },
-      "GlobalLibraryIndex", stackSize, nullptr, 1, nullptr);
+      "GlobalLibraryIndex", stackSize, nullptr, 1, &task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
   if (created != pdPASS) {
-    INX_SERIAL.printf("[%lu] [LIBRARY] Could not start the library update (internal RAM: %u free, largest %u)\n",
-                      millis(), static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+    INX_SERIAL.printf("[%lu] [LIBRARY] Could not start the library update (PSRAM largest %u, internal %u)\n",
+                      millis(), static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)),
                       static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+    task = nullptr;
     running = false;
   }
 }
@@ -131,6 +137,10 @@ void LibraryIndexRefresh::render(GfxRenderer& renderer) {
 }
 
 void LibraryIndexRefresh::finish(GfxRenderer& renderer, Activity* currentScreen) {
+  if (task && !running) {
+    vTaskDeleteWithCaps(task);
+    task = nullptr;
+  }
   if (!popup || running) return;
 
   if (currentScreen == screen) {
