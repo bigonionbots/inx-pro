@@ -309,10 +309,7 @@ bool drawRamCache(GfxRenderer& renderer, const std::string& path, const VisibleR
   }
 
   hit->usedAt = ++state->ramCacheClock;
-  for (int row = 0; row < visible.height; ++row) {
-    renderer.drawPackedRow1bpp(visible.x, visible.y + row, visible.width,
-                               hit->rows + static_cast<size_t>(row) * hit->rowBytes);
-  }
+  renderer.drawPackedRows1bpp(visible.x, visible.y, visible.width, visible.height, hit->rows, hit->rowBytes);
   unlockRamCache();
   return true;
 }
@@ -787,25 +784,32 @@ bool renderSdCacheDirect(GfxRenderer& renderer, const std::string& cachePath, co
     return false;
   }
 
-  std::unique_ptr<uint8_t[]> row(new (std::nothrow) uint8_t[header.rowBytes]);
-  if (!row) {
+  // 32 rows a read, drawn as one block (see drawPackedRows1bpp; a multiple of 8 keeps its groups whole).
+  constexpr int kBlockRows = 32;
+  std::unique_ptr<uint8_t[]> block(new (std::nothrow) uint8_t[static_cast<size_t>(header.rowBytes) * kBlockRows]);
+  if (!block) {
     file.close();
     return false;
   }
 
   bool allInk = true;
-  for (int y = 0; y < visible.height; ++y) {
-    if (file.read(row.get(), header.rowBytes) != header.rowBytes) {
+  for (int y = 0; y < visible.height; y += kBlockRows) {
+    const int rowsNow = std::min(kBlockRows, visible.height - y);
+    const size_t bytes = static_cast<size_t>(header.rowBytes) * rowsNow;
+    if (file.read(block.get(), bytes) != static_cast<int>(bytes)) {
       file.close();
       return false;
     }
-    for (int x = 0; x < visible.width; ++x) {
-      if ((row[x / 8] & (0x80 >> (x % 8))) == 0) {
-        allInk = false;
-        break;
+    for (int r = 0; allInk && r < rowsNow; ++r) {
+      const uint8_t* row = block.get() + static_cast<size_t>(r) * header.rowBytes;
+      for (int x = 0; x < visible.width; ++x) {
+        if ((row[x / 8] & (0x80 >> (x % 8))) == 0) {
+          allInk = false;
+          break;
+        }
       }
     }
-    renderer.drawPackedRow1bpp(visible.x, visible.y + y, visible.width, row.get());
+    renderer.drawPackedRows1bpp(visible.x, visible.y + y, visible.width, rowsNow, block.get(), header.rowBytes);
   }
   file.close();
   return !allInk;

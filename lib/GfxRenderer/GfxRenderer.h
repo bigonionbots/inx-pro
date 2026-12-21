@@ -186,6 +186,12 @@ class GfxRenderer {
   bool readPixel(int x, int y) const;
   bool readPackedRow1bpp(int x, int y, int width, uint8_t* outRow) const;
   void drawPackedRow1bpp(int x, int y, int width, const uint8_t* row) const;
+  /**
+   * `height` packed rows (`rowBytes` apart) at once. In portrait a screen row is a panel column, so
+   * row-at-a-time drawing rewrites every framebuffer byte 8 times, each in a different panel row;
+   * this gathers 8 rows into each byte instead (a full-page image plane: ~1 s down to well under).
+   */
+  void drawPackedRows1bpp(int x, int y, int width, int height, const uint8_t* rows, size_t rowBytes) const;
 
   void drawImage(const uint8_t bitmap[], int x, int y, int width, int height,
                  ImageOrientation imgOrientation = None) const;

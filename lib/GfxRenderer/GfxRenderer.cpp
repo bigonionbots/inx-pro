@@ -266,6 +266,51 @@ bool GfxRenderer::readPackedRow1bpp(const int x, const int y, const int width, u
   return true;
 }
 
+void GfxRenderer::drawPackedRows1bpp(const int x, const int y, const int width, const int height,
+                                     const uint8_t* rows, const size_t rowBytes) const {
+  if (!rows || width <= 0 || height <= 0) return;
+  uint8_t* frameBuffer = display.getFrameBuffer();
+  const bool portrait = orientation == Portrait;
+  if (!frameBuffer || !(portrait || orientation == PortraitInverted) || x < 0 || y < 0 || x + width > panelHeight ||
+      y + height > panelWidth) {
+    for (int row = 0; row < height; ++row) drawPackedRow1bpp(x, y + row, width, rows + static_cast<size_t>(row) * rowBytes);
+    return;
+  }
+  const bool invert = darkMode && !imageRendering;
+  int row = 0;
+  while (row < height) {
+    // Screen rows that land in one framebuffer byte: physical x = y (Portrait) or panelWidth-1-y.
+    const int firstPhysX = portrait ? y + row : panelWidth - 1 - (y + row);
+    const int byteIndex = firstPhysX / 8;
+    int count = 0;
+    uint8_t mask = 0;
+    const uint8_t* groupRows[8];
+    uint8_t groupBits[8];
+    while (row + count < height && count < 8) {
+      const int physX = portrait ? y + row + count : panelWidth - 1 - (y + row + count);
+      if (physX / 8 != byteIndex) break;
+      groupRows[count] = rows + static_cast<size_t>(row + count) * rowBytes;
+      groupBits[count] = static_cast<uint8_t>(1u << (7 - (physX % 8)));
+      mask |= groupBits[count];
+      ++count;
+    }
+    for (int col = 0; col < width; ++col) {
+      const int physY = portrait ? panelHeight - 1 - (x + col) : x + col;
+      const uint8_t colBit = static_cast<uint8_t>(0x80 >> (col % 8));
+      const int colByte = col / 8;
+      uint8_t inkBits = 0;
+      for (int k = 0; k < count; ++k) {
+        if (groupRows[k][colByte] & colBit) inkBits |= groupBits[k];
+      }
+      if (invert) inkBits = static_cast<uint8_t>(~inkBits & mask);
+      // Ink is a cleared bit.
+      uint8_t& destination = frameBuffer[static_cast<uint32_t>(physY) * panelWidthBytes + byteIndex];
+      destination = static_cast<uint8_t>((destination & ~mask) | (mask & ~inkBits));
+    }
+    row += count;
+  }
+}
+
 void GfxRenderer::drawPackedRow1bpp(const int x, const int y, const int width, const uint8_t* row) const {
   if (!row || width <= 0) {
     return;
