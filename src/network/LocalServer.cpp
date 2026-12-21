@@ -31,6 +31,8 @@
 #include "../util/SdIoMutex.h"
 #include <esp_heap_caps.h>
 #if INX_HAS_AUDIO_MODULE
+#include "abs/AbsClient.h"
+#include "abs/AbsLibrary.h"
 #include "system/AudioPlayer.h"
 #include "system/ListeningLog.h"
 #endif
@@ -677,6 +679,11 @@ void LocalServer::begin() {
   server->on("/api/wifi/*", HTTP_DELETE, [this] { handleWifiDelete(); });
   server->on("/api/koreader", HTTP_GET, [this] { handleKOReaderGet(); });
   server->on("/api/koreader", HTTP_POST, [this] { handleKOReaderPost(); });
+#if INX_HAS_AUDIO_MODULE
+  server->on("/api/audiobookshelf", HTTP_GET, [this] { handleAudiobookshelfGet(); });
+  server->on("/api/audiobookshelf", HTTP_POST, [this] { handleAudiobookshelfPost(); });
+  server->on("/api/audiobookshelf", HTTP_DELETE, [this] { handleAudiobookshelfDelete(); });
+#endif
 #ifndef INX_SIMULATOR_WEB_ONLY
   server->on("/api/transcription", HTTP_GET, [this] { handleTranscriptionSettings(false); });
   server->on("/api/transcription", HTTP_POST, [this] { handleTranscriptionSettings(true); });
@@ -2652,6 +2659,55 @@ void LocalServer::handleKOReaderPost() const {
 
   server->send(200, "application/json", "{\"status\":\"ok\"}");
 }
+
+#if INX_HAS_AUDIO_MODULE
+// Audiobookshelf sign-in from the Settings page. Signs in at once; only the server's tokens are kept.
+void LocalServer::handleAudiobookshelfGet() const {
+  JsonDocument doc;
+  doc["serverUrl"] = Abs::serverUrl();
+  doc["username"] = Abs::username();
+  doc["signedIn"] = Abs::signedIn();
+  String json;
+  serializeJson(doc, json);
+  server->send(200, "application/json", json);
+}
+
+void LocalServer::handleAudiobookshelfPost() const {
+  JsonDocument doc;
+  if (!server->hasArg("plain") || deserializeJson(doc, server->arg("plain"))) {
+    server->send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
+    return;
+  }
+  const std::string serverUrl = doc["serverUrl"] | "";
+  const std::string username = doc["username"] | "";
+  const std::string password = doc["password"] | "";
+  const std::string previousServer = Abs::serverUrl();
+  const std::string previousUser = Abs::username();
+  std::string error;
+  JsonDocument reply;
+  if (!Abs::signIn(serverUrl, username, password, error)) {
+    reply["error"] = error;
+    String json;
+    serializeJson(reply, json);
+    server->send(400, "application/json", json);
+    return;
+  }
+  // Another server or account: the cached libraries, shelves and index are not its.
+  if (Abs::serverUrl() != previousServer || Abs::username() != previousUser) AbsLibrary::clear();
+  reply["status"] = "ok";
+  reply["serverUrl"] = Abs::serverUrl();
+  reply["username"] = Abs::username();
+  String json;
+  serializeJson(reply, json);
+  server->send(200, "application/json", json);
+}
+
+void LocalServer::handleAudiobookshelfDelete() const {
+  Abs::signOut();
+  AbsLibrary::clear();
+  server->send(200, "application/json", "{\"status\":\"ok\"}");
+}
+#endif
 
 #ifndef INX_SIMULATOR_WEB_ONLY
 void LocalServer::handleTranscriptionSettings(bool save) const {
