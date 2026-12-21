@@ -159,9 +159,7 @@ void RectangleRender::fill(const int x, const int y, const int width, const int 
 
   const bool state = (fillTone == GfxRenderer::FillTone::Ink);
   if (!rounded) {
-    for (int fillY = y; fillY < y + height; fillY++) {
-      gfx.line.render(x, fillY, x + width - 1, fillY, state);
-    }
+    gfx.fillRectSolid(x, y, width, height, state);
     return;
   }
 

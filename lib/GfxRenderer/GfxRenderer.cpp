@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstdlib>
 #include <memory>
 #include <vector>
@@ -264,6 +265,42 @@ bool GfxRenderer::readPackedRow1bpp(const int x, const int y, const int width, u
     }
   }
   return true;
+}
+
+void GfxRenderer::fillRectSolid(const int x, const int y, const int width, const int height,
+                                 const bool state) const {
+  uint8_t* frameBuffer = display.getFrameBuffer();
+  if (!frameBuffer || width <= 0 || height <= 0) return;
+  const int x1 = std::max(0, x);
+  const int y1 = std::max(0, y);
+  const int x2 = std::min(getScreenWidth(), x + width);
+  const int y2 = std::min(getScreenHeight(), y + height);
+  if (x1 >= x2 || y1 >= y2) return;
+  int ax = 0, ay = 0, bx = 0, by = 0;
+  rotateCoordinates(x1, y1, &ax, &ay);
+  rotateCoordinates(x2 - 1, y2 - 1, &bx, &by);
+  const int px1 = std::max(0, std::min(ax, bx));
+  const int px2 = std::min(static_cast<int>(panelWidth) - 1, std::max(ax, bx));
+  const int py1 = std::max(0, std::min(ay, by));
+  const int py2 = std::min(static_cast<int>(panelHeight) - 1, std::max(ay, by));
+  if (px1 > px2 || py1 > py2) return;
+  const bool ink = darkMode && !imageRendering ? !state : state;
+  const uint8_t value = ink ? 0x00 : 0xFF;  // ink is a cleared bit
+  const int b1 = px1 / 8;
+  const int b2 = px2 / 8;
+  const uint8_t leftMask = static_cast<uint8_t>(0xFF >> (px1 % 8));
+  const uint8_t rightMask = static_cast<uint8_t>(0xFF << (7 - px2 % 8));
+  for (int py = py1; py <= py2; ++py) {
+    uint8_t* row = frameBuffer + static_cast<uint32_t>(py) * panelWidthBytes;
+    if (b1 == b2) {
+      const uint8_t mask = leftMask & rightMask;
+      row[b1] = static_cast<uint8_t>((row[b1] & ~mask) | (value & mask));
+      continue;
+    }
+    row[b1] = static_cast<uint8_t>((row[b1] & ~leftMask) | (value & leftMask));
+    if (b2 - b1 > 1) memset(row + b1 + 1, value, static_cast<size_t>(b2 - b1 - 1));
+    row[b2] = static_cast<uint8_t>((row[b2] & ~rightMask) | (value & rightMask));
+  }
 }
 
 void GfxRenderer::drawPackedRows1bpp(const int x, const int y, const int width, const int height,

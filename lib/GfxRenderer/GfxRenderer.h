@@ -192,6 +192,12 @@ class GfxRenderer {
    * this gathers 8 rows into each byte instead (a full-page image plane: ~1 s down to well under).
    */
   void drawPackedRows1bpp(int x, int y, int width, int height, const uint8_t* rows, size_t rowBytes) const;
+  /**
+   * A solid rectangle, drawPixel's clipping and dark mode, a panel row at a time. As screen rows it
+   * was one drawPixel per pixel, each in a different panel row in portrait: ~360 ms for a full-page
+   * image's rectangle, cleared twice per grey pass.
+   */
+  void fillRectSolid(int x, int y, int width, int height, bool state) const;
 
   void drawImage(const uint8_t bitmap[], int x, int y, int width, int height,
                  ImageOrientation imgOrientation = None) const;
