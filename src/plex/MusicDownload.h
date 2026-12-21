@@ -54,6 +54,8 @@ void service();
 /** Main loop, before USB detaches the volume. Flush the open file's directory entry too. */
 bool syncForUsb();
 Status status();
+/** status().active without copying the rest (the header icon checks it every loop). Any task. */
+bool active();
 
 }  // namespace MusicDownload
 
