@@ -22,6 +22,7 @@ enum class SettingsPanel : uint8_t { System, Reader, Presets };
  */
 class Settings final : public UiPage {
  public:
+  Activity* activeChild() const override { return panel.get(); }
   Settings(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
   const char* name() const override { return "Settings"; }

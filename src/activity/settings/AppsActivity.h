@@ -9,6 +9,7 @@
 /** Main page for the shortcuts previously exposed by Home's hamburger drawer. */
 class AppsActivity final : public UiPage {
  public:
+  Activity* activeChild() const override { return subActivity_.get(); }
   AppsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::function<void()> onBack)
       : UiPage("Apps", renderer, mappedInput), onBack_(std::move(onBack)) {}
 

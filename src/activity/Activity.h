@@ -104,4 +104,7 @@ class Activity {
 
   /** Reader parent activities handle the configured short power-button action themselves. */
   virtual bool handlesReaderPowerButton() const { return false; }
+
+  /** The screen this one shows in its place (a subactivity, a child page), or nullptr. */
+  virtual Activity* activeChild() const { return nullptr; }
 };

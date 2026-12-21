@@ -14,6 +14,7 @@ enum class NetworkMode { JOIN_NETWORK, CONNECT_CALIBRE, CREATE_HOTSPOT };
 
 class SyncActivity final : public UiPage {
  public:
+  Activity* activeChild() const override { return subActivity.get(); }
   SyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                const std::function<void(NetworkMode)>& onModeSelected)
       : UiPage("Device", renderer, mappedInput), onModeSelected(onModeSelected) {}

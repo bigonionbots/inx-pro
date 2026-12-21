@@ -125,6 +125,8 @@ bool isHomeActivity(const Activity* activity) {
 #if INX_HAS_AUDIO_MODULE
 /** Screens where the Audiobookshelf library refresh may run: none of them uses the network for its own work. */
 bool isAbsSyncScreen(const Activity* activity) {
+  // The screen actually shown: the OPDS browser, for one, is Apps > OPDS servers > browser.
+  for (int depth = 0; activity && activity->activeChild() && depth < 8; ++depth) activity = activity->activeChild();
   if (!activity) return false;
   static constexpr const char* kScreens[] = {"Home", "Library", "BaseLibrary", "Apps", "AudioPlayer", "Audiobookshelf"};
   for (const char* name : kScreens) {

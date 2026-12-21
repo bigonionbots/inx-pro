@@ -26,6 +26,7 @@ class ActivityWithSubactivity : public Activity {
   void loop() override;
   /** Keeps the parent awake whenever its active subactivity is doing work. */
   bool preventAutoSleep() override { return subActivity && subActivity->preventAutoSleep(); }
+  Activity* activeChild() const override { return subActivity.get(); }
   /** Cleans up the current subactivity on exit. */
   void onExit() override;
 };
