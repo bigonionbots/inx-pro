@@ -65,6 +65,8 @@ std::vector<uint8_t> gCoverBits;
 std::string gCoverPath;
 bool gCoverReady = false;
 unsigned long gCoverTriedAt = 0;
+/** The cover file was there but would not decode: not tried again until the path or orientation changes. */
+bool gCoverFailed = false;
 int gCoverOrientation = -1;
 
 int barTop(const GfxRenderer& r) { return r.getFullScreenHeight() - kBarRows; }
@@ -165,6 +167,7 @@ void loadCover(const std::string& path) {
   gCoverPath = path;
   gCoverTriedAt = millis();
   gCoverOrientation = static_cast<int>(gRenderer->getOrientation());
+  gCoverFailed = false;
   if (path.empty()) return;
   {
     SdIoMutex::Lock lock;
@@ -178,7 +181,15 @@ void loadCover(const std::string& path) {
   r.rectangle.fill(x, y, kCover, kCover, false);
   ImageRender::Options options;
   options.cropToFill = true;
-  if (!ImageRender::create(r, path).render(x, y, kCover, kCover, options)) return;
+  const unsigned long startMs = millis();
+  const bool ok = ImageRender::create(r, path).render(x, y, kCover, kCover, options);
+  INX_SERIAL.printf("[%lu] [AUDIOBAR] cover %s in %lu ms: %s\n", millis(), ok ? "decoded" : "failed",
+                    millis() - startMs, path.c_str());
+  if (!ok) {
+    // Decoding runs on the main loop: retrying a cover that will not decode froze touch for minutes.
+    gCoverFailed = true;
+    return;
+  }
   const int rowBytes = (kCover + 7) / 8;
   gCoverBits.assign(static_cast<size_t>(rowBytes * kCover), 0);
   for (int row = 0; row < kCover; ++row) r.readPackedRow1bpp(x, y + row, kCover, &gCoverBits[row * rowBytes]);
@@ -253,7 +264,7 @@ void service() {
   const bool orientationChanged = gCoverOrientation != static_cast<int>(gRenderer->getOrientation());
   bool coverChanged = false;
   if (v.open && (v.coverPath != gCoverPath || orientationChanged ||
-                 (!gCoverReady && !v.coverPath.empty() && millis() - gCoverTriedAt >= kCoverRetryMs))) {
+                 (!gCoverReady && !gCoverFailed && !v.coverPath.empty() && millis() - gCoverTriedAt >= kCoverRetryMs))) {
     const bool hadCover = gCoverReady;
     loadCover(v.coverPath);
     coverChanged = gCoverReady || hadCover;
