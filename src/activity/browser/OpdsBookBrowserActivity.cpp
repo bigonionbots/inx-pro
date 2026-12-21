@@ -374,9 +374,15 @@ void OpdsBookBrowserActivity::render() const {
       }
     }
 
+    // The selected row in ink, as in the other lists: Up/Down move it a row at a time, and without it
+    // only crossing to another page changed the screen (release 1.3.1 lost it).
+    const bool isSelected = i == static_cast<size_t>(selectorIndex);
+    if (isSelected) {
+      renderer.rectangle.fill(0, itemY, pageWidth, kListItemHeight, static_cast<int>(GfxRenderer::FillTone::Ink));
+    }
     auto item = renderer.text.truncate(systemFontId(), displayText.c_str(), renderer.getScreenWidth() - 40);
     const int textY = itemY + (kListItemHeight - renderer.text.getLineHeight(systemFontId())) / 2;
-    renderer.text.render(systemFontId(), 20, textY, item.c_str(), true);
+    renderer.text.render(systemFontId(), 20, textY, item.c_str(), !isSelected);
     const bool hasNextVisibleItem = i + 1 < entries.size() &&
                                     i + 1 < static_cast<size_t>(pageStartIndex + itemsPerPage);
     if (hasNextVisibleItem) {
