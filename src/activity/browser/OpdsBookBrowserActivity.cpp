@@ -6,6 +6,7 @@
 #include "OpdsBookBrowserActivity.h"
 
 #include <Epub.h>
+#include <SDCardManager.h>
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <HardwareSerial.h>
@@ -25,6 +26,7 @@
 #include "system/Fonts.h"
 #include "system/MappedInputManager.h"
 #include "system/ScreenComponents.h"
+#include "util/LibraryIndexRefresh.h"
 #include "util/StringUtils.h"
 #include "util/UrlUtils.h"
 
@@ -142,12 +144,20 @@ void OpdsBookBrowserActivity::onExit() {
 
 /** Handles input for browsing the catalog and downloading books. */
 void OpdsBookBrowserActivity::loop() {
+  // Leaving after downloads: the library update ran (the main loop held this screen meanwhile).
+  if (leaveAfterUpdate) {
+    if (LibraryIndexRefresh::isRunning()) return;
+    leaveAfterUpdate = false;
+    onGoToHome();
+    return;
+  }
+
   if (state == BrowserState::WIFI_SELECTION) {
     ActivityWithSubactivity::loop();
     return;
   }
 
-  if (SubPage::closeInput(renderer, mappedInput, onGoToHome)) return;
+  if (SubPage::closeInput(renderer, mappedInput, [this] { leave(); })) return;
 
   if (state == BrowserState::ERROR) {
     if (mappedInput.hasTouch()) {
@@ -184,7 +194,7 @@ void OpdsBookBrowserActivity::loop() {
 
   if (state == BrowserState::CHECK_WIFI) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-      onGoToHome();
+      leave();
     }
     return;
   }
@@ -439,10 +449,27 @@ void OpdsBookBrowserActivity::navigateToEntry(const OpdsEntry& entry) {
   fetchFeed(currentPath);
 }
 
+void OpdsBookBrowserActivity::leave() {
+  if (downloadedBooks == 0 || LibraryIndexRefresh::isRunning()) {
+    onGoToHome();
+    return;
+  }
+  // New books on the card: add them to the library index and to the Authors/Series/... indexes the
+  // Metadata task built, and make their thumbnails, before going (that used to take a manual refresh
+  // and the Metadata task).
+  INX_SERIAL.printf("[%lu] [OPDS] %d book(s) downloaded: updating the library\n", millis(), downloadedBooks);
+  downloadedBooks = 0;
+  leaveAfterUpdate = true;
+  // Leaving turns Wi-Fi off anyway; doing it now frees the internal RAM the update's task stack needs.
+  WiFi.mode(WIFI_OFF);
+  LibraryIndexRefresh::start(renderer, this, "Updating library",
+                             LibraryIndexRefresh::EXTRA_METADATA | LibraryIndexRefresh::EXTRA_THUMBNAILS);
+}
+
 /** Navigates back to the previous catalog entry, or exits if at the root. */
 void OpdsBookBrowserActivity::navigateBack() {
   if (navigationHistory.empty()) {
-    onGoToHome();
+    leave();
   } else {
     currentPath = navigationHistory.back();
     navigationHistory.pop_back();
@@ -476,7 +503,13 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
   if (!book.author.empty()) {
     baseName += " - " + book.author;
   }
-  std::string filename = "/" + StringUtils::sanitizeFilename(baseName) + ".epub";
+  // Downloads go in the books folder, made if missing (the card root if it can't be).
+  std::string folder = kDownloadFolder;
+  if (!SdMan.exists(kDownloadFolder) && !SdMan.mkdir(kDownloadFolder)) {
+    INX_SERIAL.printf("[%lu] [OPDS] Could not create %s: saving to the card root\n", millis(), kDownloadFolder);
+    folder.clear();
+  }
+  std::string filename = folder + "/" + StringUtils::sanitizeFilename(baseName) + ".epub";
 
   INX_SERIAL.printf("[%lu] [OPDS] Downloading: %s -> %s\n", millis(), downloadUrl.c_str(), filename.c_str());
 
@@ -506,9 +539,12 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
   if (result == HttpDownloader::OK) {
     INX_SERIAL.printf("[%lu] [OPDS] Download complete: %s\n", millis(), filename.c_str());
 
-    Epub epub(filename, "/.system");
+    // A book downloaded again must not open with the old copy's cached layout (the reader keeps
+    // the cache under /.metadata, as for web uploads).
+    Epub epub(filename, "/.metadata");
     epub.clearCache();
     INX_SERIAL.printf("[%lu] [OPDS] Cleared cache for: %s\n", millis(), filename.c_str());
+    ++downloadedBooks;
 
     state = BrowserState::BROWSING;
     updateRequired = true;

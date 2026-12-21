@@ -50,6 +50,9 @@ class MetadataIndex final {
   };
 
   static bool hasIndex(Kind kind);
+  /** The indexes already on the card (what the Metadata task last built), to rebuild after adding books. */
+  static Options existingIndexes();
+  static bool any(const Options& options);
 
 
   static bool loadGroups(Kind kind, std::vector<Group>& groups);

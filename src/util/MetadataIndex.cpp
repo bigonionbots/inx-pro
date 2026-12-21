@@ -742,6 +742,27 @@ bool generateSelected(const MetadataIndex::Options& options,
 
 bool MetadataIndex::hasIndex(const Kind kind) { return SdMan.exists(indexPath(kind).c_str()); }
 
+MetadataIndex::Options MetadataIndex::existingIndexes() {
+  Options options;
+  options.authors = hasIndex(Kind::Authors);
+  options.series = hasIndex(Kind::Series);
+  options.tags = hasIndex(Kind::Tags);
+  options.publishers = hasIndex(Kind::Publishers);
+  options.languages = hasIndex(Kind::Languages);
+  options.ratings = hasIndex(Kind::Ratings);
+  options.publicationDates = hasIndex(Kind::PublicationDates);
+  options.identifiers = hasIndex(Kind::Identifiers);
+  options.titleSorts = hasIndex(Kind::TitleSorts);
+  options.authorSorts = hasIndex(Kind::AuthorSorts);
+  options.completeRecords = SdMan.exists((std::string(kDirectory) + "/all_metadata.idx").c_str());
+  return options;
+}
+
+bool MetadataIndex::any(const Options& o) {
+  return o.authors || o.series || o.tags || o.publishers || o.languages || o.ratings || o.publicationDates ||
+         o.identifiers || o.titleSorts || o.authorSorts || o.completeRecords;
+}
+
 std::string MetadataIndex::authorKey(const std::string& author) { return getAuthorKey(author); }
 
 bool MetadataIndex::loadGroups(const Kind kind, std::vector<Group>& groups) {

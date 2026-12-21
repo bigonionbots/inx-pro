@@ -64,6 +64,11 @@ class OpdsBookBrowserActivity final : public ActivityWithSubactivity {
   unsigned long speedSampleMs = 0;
   int shownPercent = -1;
   unsigned long lastInputPollMs = 0;
+  int downloadedBooks = 0;        ///< since the last library update
+  bool leaveAfterUpdate = false;  ///< leaving: waiting for the library update to finish
+
+  /** Where downloaded books are saved. */
+  static constexpr const char* kDownloadFolder = "/books";
 
   const std::function<void()> onGoToHome;
   std::string serverUrl;
@@ -89,6 +94,8 @@ class OpdsBookBrowserActivity final : public ActivityWithSubactivity {
   void navigateToEntry(const OpdsEntry& entry);
   /** Navigates back to the previous catalog entry, or exits if at the root. */
   void navigateBack();
+  /** Leaves the browser, updating the library first if books were downloaded. */
+  void leave();
   /** Downloads the given book entry to the SD card. */
   void downloadBook(const OpdsEntry& book);
   /** During a download: reads the buttons and touch for Back or the Cancel button. */
