@@ -219,7 +219,9 @@ int doRequest(const std::string& url, const std::string& method, const std::stri
                       static_cast<unsigned>(ESP.getFreeHeap()));
 #endif
     esp_http_client_cleanup(client);
-    return -1;
+    // The server answered (a wrong password: 401, after the client's own Basic-auth retry): report
+    // that status, not -1, which callers take for a network error.
+    return status >= 400 ? status : -1;
   }
 
 #if FREEINK_DEVICE_PICCO
