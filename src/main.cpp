@@ -3,6 +3,9 @@
  * @brief Firmware entry point, globals, and activity bootstrap.
  */
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <nvs.h>
+#endif
 #include <Arduino.h>
 
 #include <atomic>
@@ -332,6 +335,18 @@ bool pollBluetoothInput() {
   return pageTurn;
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+/** Whether a page-turner remote is saved (BleKeyboardHost's bond list, NVS "freeink-hid"), without starting BLE. */
+bool hasSavedBleRemote() {
+  nvs_handle_t handle;
+  if (nvs_open("freeink-hid", NVS_READONLY, &handle) != ESP_OK) return false;  // never paired
+  uint8_t count = 0;
+  const bool saved = nvs_get_u8(handle, "n", &count) == ESP_OK && count > 0;
+  nvs_close(handle);
+  return saved;
+}
+#endif
+
 void startBluetoothAfterFirstFrame(Activity* activityBeforeLoop) {
   static bool startupAttempted = false;
   if (startupAttempted || activityBeforeLoop == nullptr) return;
@@ -341,6 +356,13 @@ void startBluetoothAfterFirstFrame(Activity* activityBeforeLoop) {
   // with the first book read, where a remote turns pages, not at boot. Headphones use the audio
   // chip's own Bluetooth and do not need it.
   if (!isBookReaderActivity(activityBeforeLoop)) return;
+  // Only for a remote that has been paired: with none saved, the stack would take its RAM to wait for
+  // nothing (and failed for want of it). Pairing in Settings > Bluetooth starts it as before.
+  startupAttempted = true;
+  if (!hasSavedBleRemote()) {
+    INX_SERIAL.printf("[BLE] no page-turner remote paired: Bluetooth not started\n");
+    return;
+  }
 #else
   if (!isHomeActivity(activityBeforeLoop) && !isBookReaderActivity(activityBeforeLoop)) return;
 #endif
