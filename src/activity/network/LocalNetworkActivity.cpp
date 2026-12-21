@@ -13,6 +13,7 @@
 #include <qrcode.h>
 
 #include "activity/page/SubPage.h"
+#include "network/ScreenWifi.h"
 #include "WifiSelectionActivity.h"
 #include "images/Computer.h"
 #include "images/Phone.h"
@@ -125,6 +126,9 @@ void LocalNetworkActivity::onExit() {
   stopWebServer();
   MDNS.end();
   ActivityWithSubactivity::onExit();
+  // This screen always connects Wi-Fi through its picker: off again on exit, connected or not, unless
+  // the audio player or a hotspot still uses it. Left on, it cost the internal RAM TLS needs later.
+  ScreenWifi::off();
 }
 
 /**
