@@ -54,8 +54,13 @@ bool unlink(const AudiobookIndex::Book& book);
 /** The book's link: true and the item if it has one, and whether it was linked (not downloaded). */
 bool linkOf(const AudiobookIndex::Book& book, std::string& itemId, bool& linkedByUser);
 
-/** Refreshes the library copies when Wi-Fi is up, and applies the result. Main loop. */
-void service();
+/**
+ * Refreshes the library copies when Wi-Fi is up, and applies the result. Main loop.
+ * idleScreen: the screen shown does no network work of its own (Home, Library, Audiobooks). Elsewhere
+ * nothing starts and a finished fetch waits: the refresh's TLS connection took the internal RAM an
+ * OPDS download needed, and saving and linking its result stalled the screen shown.
+ */
+void service(bool idleScreen);
 
 }  // namespace AbsMatch
 

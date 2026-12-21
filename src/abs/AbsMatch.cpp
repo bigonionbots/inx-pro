@@ -229,7 +229,8 @@ bool linkOf(const AudiobookIndex::Book& book, std::string& itemId, bool& linkedB
   return true;
 }
 
-void service() {
+void service(const bool idleScreen) {
+  if (!idleScreen) return;
   // A finished fetch: save the copies (SD, here), match against them, link what now matches.
   if (refreshed.exchange(false)) {
     const std::shared_ptr<Fetched> result = fetched;

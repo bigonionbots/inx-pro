@@ -122,6 +122,18 @@ bool isHomeActivity(const Activity* activity) {
   return activity && std::strcmp(activity->getName(), "Home") == 0;
 }
 
+#if INX_HAS_AUDIO_MODULE
+/** Screens where the Audiobookshelf library refresh may run: none of them uses the network for its own work. */
+bool isAbsSyncScreen(const Activity* activity) {
+  if (!activity) return false;
+  static constexpr const char* kScreens[] = {"Home", "Library", "BaseLibrary", "Apps", "AudioPlayer", "Audiobookshelf"};
+  for (const char* name : kScreens) {
+    if (std::strcmp(activity->getName(), name) == 0) return true;
+  }
+  return false;
+}
+#endif
+
 bool isBookReaderActivity(const Activity* activity) {
 
 
@@ -1029,7 +1041,8 @@ void loop() {
     Abs::service();
     AbsCovers::service();
     AbsQueue::service();  // queued downloads run in the background, on the charger
-    AbsMatch::service();  // the library copy kept current while Wi-Fi is up; books on the card linked
+    // The library copy kept current while Wi-Fi is up, on idle screens only; books on the card linked.
+    AbsMatch::service(isAbsSyncScreen(currentActivity));
   }
   // An audiobook keeps playing in the background while reading; queued downloads on the charger.
   const bool audioAwake = AudioPlayer::keepAwake() || AbsQueue::keepAwake();
