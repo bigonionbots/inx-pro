@@ -36,19 +36,18 @@ namespace AbsDownloader {
 namespace {
 
 /**
- * The card is written on the main loop only, which stalls for 1-2 s now and then (screen
- * refreshes). With 3 x 64 KB of buffers (under half a second of network data) every stall stopped
- * the download, and network and card took turns: ~300 KB/s where either alone managed ~450-500.
- * 1.5 MB of PSRAM rides out a 2-3 s stall; held only while a download runs.
+ * The network task fills buffers; a writer task puts them on the card. The card used to be written
+ * on the main loop, up to 600 ms per pass while the buffers were full: once the network outran the
+ * card (~1.3 MB/s against ~950 KB/s) every tap waited 1-2 s. 1.5 MB of PSRAM rides out a stall of
+ * either side; held only while a download runs.
  */
 constexpr size_t CHUNK_BYTES = 128 * 1024;
 constexpr int SLOTS = 12;
 /**
- * Card writes per service() call stop after this long (at least one), so the loop stays responsive;
- * longer while the buffers are at least half full, when the card is what holds the download back.
+ * The writer holds the SD lock for one piece at a time, so the screens' own card reads (fonts,
+ * covers, chapters) wait for at most one piece (~35 ms) rather than a whole buffer.
  */
-constexpr uint32_t WRITE_BUDGET_US = 200 * 1000;
-constexpr uint32_t BACKLOG_WRITE_BUDGET_US = 600 * 1000;
+constexpr size_t WRITE_PIECE_BYTES = 32 * 1024;
 constexpr uint32_t SPEED_WINDOW_MS = 3000;
 constexpr int HTTP_TIMEOUT_MS = 15000;
 /** Reconnects in a row without getting any data, before the download stops with the error. */
@@ -76,27 +75,34 @@ QueueHandle_t freeSlots = nullptr;
 QueueHandle_t filledSlots = nullptr;
 SemaphoreHandle_t lock = nullptr;  // status
 TaskHandle_t task = nullptr;       // created once, then waits for start() (see downloadTask)
+TaskHandle_t writer = nullptr;     // created once, writes filled buffers (see writerTask)
+/**
+ * Held by the writer for each buffer it writes, and by the main loop whenever it touches `file`,
+ * `meta` or the buffers (start, pause, wrap-up). The writer takes a buffer only under it, so
+ * holding it with the filled queue empty means the writer is idle.
+ */
+SemaphoreHandle_t writeLock = nullptr;
 std::atomic<bool> stopRequested{false};
 std::atomic<bool> taskRunning{false};
 std::atomic<bool> taskFinished{false};  // every track fully read
 
-AbsLocal::BookMeta meta;        // main loop
+AbsLocal::BookMeta meta;        // under writeLock (the network task reads it only while it runs)
 std::vector<uint64_t> startAt;  // per track: bytes already on the card when the task started
 Status current;                 // guarded by lock
-FsFile file;                    // main loop: the track being written
+FsFile file;                    // under writeLock: the track being written
 int fileTrack = -1;
-uint32_t speedStartMs = 0;
-uint64_t speedStartBytes = 0;
+uint32_t speedStartMs = 0;     // under lock
+uint64_t speedStartBytes = 0;  // under lock
 
 // Diagnostics (see STATS_WINDOW_MS). The task adds, the main loop takes and resets each window.
 std::atomic<uint32_t> statNetUs{0};       // in stream.read()
 std::atomic<uint32_t> statNetBytes{0};    // bytes those reads returned
 std::atomic<uint32_t> statSlotWaitUs{0};  // waiting for a free buffer (the card is behind)
+std::atomic<uint32_t> statSdUs{0};     // the writer, in card writes
+std::atomic<uint32_t> statSdBytes{0};  // bytes those writes put on the card
 // Main loop only.
 uint32_t statWindowStartMs = 0;
 uint64_t statWindowStartBytes = 0;
-uint32_t statSdUs = 0;
-uint32_t statSdBytes = 0;
 uint32_t statMaxGapMs = 0;
 uint32_t statMaxBacklog = 0;
 uint32_t lastServiceMs = 0;
@@ -118,17 +124,17 @@ void logWindow(const uint64_t doneBytes) {
   const uint32_t netBytes = statNetBytes.exchange(0);
   const uint32_t waitUs = statSlotWaitUs.exchange(0);
   const uint64_t written = doneBytes - statWindowStartBytes;
+  const uint32_t sdUs = statSdUs.exchange(0);
+  const uint32_t sdBytes = statSdBytes.exchange(0);
   AudioModule::logf(
       "DL %us: %u KB/s | net %u.%us busy (%u KB/s reading), buffer wait %u.%us | SD %u.%us busy (%u KB/s), "
       "loop gap max %u ms, backlog max %u/%d",
       static_cast<unsigned>((windowMs + 500) / 1000), kbPerSecond(written, static_cast<uint64_t>(windowMs) * 1000),
       tenths(netUs) / 10, tenths(netUs) % 10, kbPerSecond(netBytes, netUs), tenths(waitUs) / 10, tenths(waitUs) % 10,
-      tenths(statSdUs) / 10, tenths(statSdUs) % 10, kbPerSecond(statSdBytes, statSdUs),
+      tenths(sdUs) / 10, tenths(sdUs) % 10, kbPerSecond(sdBytes, sdUs),
       static_cast<unsigned>(statMaxGapMs), static_cast<unsigned>(statMaxBacklog), SLOTS);
   statWindowStartMs = now;
   statWindowStartBytes = doneBytes;
-  statSdUs = 0;
-  statSdBytes = 0;
   statMaxGapMs = 0;
   statMaxBacklog = 0;
 }
@@ -335,17 +341,66 @@ void closeFile() {
   fileTrack = -1;
 }
 
+/** The writer, under writeLock: one buffer, a piece at a time under the SD lock. */
 bool writeSlot(const Slot& slot) {
-  SdIoMutex::Lock sdLock;
-  if (fileTrack != slot.track) {
-    closeFile();
-    const std::string path = meta.folder + "/" + meta.tracks[slot.track].filename;
-    file = SdMan.open(path.c_str(), O_RDWR | O_CREAT);
-    if (!file) return false;
-    fileTrack = slot.track;
+  {
+    SdIoMutex::Lock sdLock;
+    if (fileTrack != slot.track) {
+      closeFile();
+      const std::string path = meta.folder + "/" + meta.tracks[slot.track].filename;
+      file = SdMan.open(path.c_str(), O_RDWR | O_CREAT);
+      if (!file) return false;
+      fileTrack = slot.track;
+    }
+    if (!file.seekSet(slot.offset)) return false;
   }
-  if (!file.seekSet(slot.offset)) return false;
-  return file.write(slot.data, slot.length) == slot.length;
+  for (size_t done = 0; done < slot.length;) {
+    const size_t piece = slot.length - done < WRITE_PIECE_BYTES ? slot.length - done : WRITE_PIECE_BYTES;
+    {
+      SdIoMutex::Lock sdLock;
+      if (file.write(slot.data + done, piece) != piece) return false;
+    }
+    done += piece;
+    taskYIELD();  // a reader waiting for the card goes first
+  }
+  return true;
+}
+
+/** The writer: every filled buffer to the card, in order, then back to the network task. */
+void writerTask(void*) {
+  for (;;) {
+    int slotIndex;
+    if (xQueuePeek(filledSlots, &slotIndex, portMAX_DELAY) != pdTRUE) continue;
+    xSemaphoreTake(writeLock, portMAX_DELAY);
+    if (xQueueReceive(filledSlots, &slotIndex, 0) != pdTRUE) {  // start() reset the queues
+      xSemaphoreGive(writeLock);
+      continue;
+    }
+    const Slot& slot = slots[slotIndex];
+    const int64_t writeStartUs = esp_timer_get_time();
+    const bool ok = writeSlot(slot);
+    statSdUs += elapsedUs(writeStartUs);
+    statSdBytes += static_cast<uint32_t>(slot.length);
+    const size_t length = slot.length;
+    const int track = slot.track;
+    xQueueSend(freeSlots, &slotIndex, 0);
+    if (!ok) {
+      stopRequested = true;
+      setError("SD card write failed (full?)");
+    } else {
+      xSemaphoreTake(lock, portMAX_DELAY);
+      current.doneBytes += length;
+      current.track = track;
+      const uint32_t elapsed = millis() - speedStartMs;
+      if (elapsed >= SPEED_WINDOW_MS) {
+        current.bytesPerSecond = static_cast<uint32_t>((current.doneBytes - speedStartBytes) * 1000 / elapsed);
+        speedStartMs = millis();
+        speedStartBytes = current.doneBytes;
+      }
+      xSemaphoreGive(lock);
+    }
+    xSemaphoreGive(writeLock);
+  }
 }
 
 /** The buffers, in PSRAM, while a download runs (start() and service()). Main loop. */
@@ -382,13 +437,21 @@ bool begin(std::string& error) {
   if (!lock) lock = xSemaphoreCreateMutex();
   if (!freeSlots) freeSlots = xQueueCreate(SLOTS, sizeof(int));
   if (!filledSlots) filledSlots = xQueueCreate(SLOTS, sizeof(int));
-  bool ok = lock && freeSlots && filledSlots;
+  if (!writeLock) writeLock = xSemaphoreCreateMutex();
+  bool ok = lock && freeSlots && filledSlots && writeLock;
   // The task's stack is in PSRAM, but its control block must be internal RAM, which a long
   // session (streaming, the module link, TLS) can leave without even that: create it at boot.
   if (ok && !task &&
       xTaskCreatePinnedToCoreWithCaps(downloadTask, "abs_download", 12288, nullptr, 2, &task, tskNO_AFFINITY,
                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
     task = nullptr;
+    ok = false;
+  }
+  // Priority 1, the main loop's: neither starves the other of the card.
+  if (ok && !writer &&
+      xTaskCreatePinnedToCoreWithCaps(writerTask, "abs_sdwrite", 8192, nullptr, 1, &writer, tskNO_AFFINITY,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    writer = nullptr;
     ok = false;
   }
   if (!ok) {
@@ -403,6 +466,16 @@ bool start(const Abs::ItemDetail& item, std::string& error) {
   for (int i = 0; i < 100 && taskRunning && stopRequested; ++i) vTaskDelay(pdMS_TO_TICKS(50));
   if (taskRunning) return true;
   if (!begin(error)) return false;  // normally done at boot (AbsQueue::begin())
+  // Waits for a buffer left over from a paused download to reach the card, then keeps the writer
+  // off the buffers, the file and `meta` until the new download is set up.
+  xSemaphoreTake(writeLock, portMAX_DELAY);
+  struct Release {
+    ~Release() { xSemaphoreGive(writeLock); }
+  } release;
+  {
+    SdIoMutex::Lock sdLock;
+    closeFile();
+  }
   if (!allocateSlots()) {
     freeSlotBuffers();
     error = "Cannot start the download: out of memory (" + memoryNote() + ")";
@@ -455,9 +528,9 @@ bool start(const Abs::ItemDetail& item, std::string& error) {
   }
   xSemaphoreTake(lock, portMAX_DELAY);
   current = fresh;
-  xSemaphoreGive(lock);
   speedStartMs = millis();
   speedStartBytes = fresh.doneBytes;
+  xSemaphoreGive(lock);
   statNetUs = 0;
   statNetBytes = 0;
   statSlotWaitUs = 0;
@@ -479,17 +552,28 @@ bool start(const Abs::ItemDetail& item, std::string& error) {
 void pause() {
   stopRequested = true;
   if (!lock) return;
-  // Chunks still in the buffers are dropped; start() fetches from what is on the card.
+  // Chunks still in the buffers go on to the card; start() fetches from what is there.
   {
-    SdIoMutex::Lock sdLock;
-    closeFile();
+    xSemaphoreTake(writeLock, portMAX_DELAY);
+    {
+      SdIoMutex::Lock sdLock;
+      closeFile();
+    }
+    xSemaphoreGive(writeLock);
   }
   xSemaphoreTake(lock, portMAX_DELAY);
   current.active = false;
   xSemaphoreGive(lock);
 }
 
-bool syncForUsb() { return fileTrack < 0 || file.sync(); }
+/**
+ * Called with the SD lock held (USB takes the card): not writeLock, which the writer holds while it
+ * waits for the SD lock. The writer touches `file` only under the SD lock, so it is not mid-write.
+ */
+bool syncForUsb() {
+  SdIoMutex::Lock sdLock;
+  return fileTrack < 0 || file.sync();
+}
 
 void service() {
   if (!lock) return;
@@ -499,34 +583,6 @@ void service() {
     lastServiceMs = now;
     const uint32_t backlog = uxQueueMessagesWaiting(filledSlots);
     if (backlog > statMaxBacklog) statMaxBacklog = backlog;
-  }
-  const int64_t serviceStartUs = esp_timer_get_time();
-  const uint32_t budgetUs =
-      uxQueueMessagesWaiting(filledSlots) >= SLOTS / 2 ? BACKLOG_WRITE_BUDGET_US : WRITE_BUDGET_US;
-  while (elapsedUs(serviceStartUs) < budgetUs) {
-    int slotIndex;
-    if (xQueueReceive(filledSlots, &slotIndex, 0) != pdTRUE) break;
-    const Slot& slot = slots[slotIndex];
-    const int64_t writeStartUs = esp_timer_get_time();
-    const bool ok = writeSlot(slot);
-    statSdUs += elapsedUs(writeStartUs);
-    statSdBytes += static_cast<uint32_t>(slot.length);
-    xQueueSend(freeSlots, &slotIndex, 0);
-    if (!ok) {
-      stopRequested = true;
-      setError("SD card write failed (full?)");
-      break;
-    }
-    xSemaphoreTake(lock, portMAX_DELAY);
-    current.doneBytes += slot.length;
-    current.track = slot.track;
-    const uint32_t elapsed = millis() - speedStartMs;
-    if (elapsed >= SPEED_WINDOW_MS) {
-      current.bytesPerSecond = static_cast<uint32_t>((current.doneBytes - speedStartBytes) * 1000 / elapsed);
-      speedStartMs = millis();
-      speedStartBytes = current.doneBytes;
-    }
-    xSemaphoreGive(lock);
   }
   if (taskRunning && millis() - statWindowStartMs >= STATS_WINDOW_MS) {
     xSemaphoreTake(lock, portMAX_DELAY);
@@ -539,21 +595,33 @@ void service() {
   xSemaphoreTake(lock, portMAX_DELAY);
   const bool wasActive = current.active;
   xSemaphoreGive(lock);
-  // Paused or finished, and nothing left to write: give the 1.5 MB back.
-  if (!wasActive && !taskRunning && slots[0].data && uxQueueMessagesWaiting(filledSlots) == 0) freeSlotBuffers();
-  if (!wasActive || taskRunning || uxQueueMessagesWaiting(filledSlots) > 0) return;
-  {
-    SdIoMutex::Lock sdLock;
-    closeFile();
+  if (taskRunning || uxQueueMessagesWaiting(filledSlots) > 0) return;
+  // The task is gone and the queue empty; under writeLock the writer is not mid-buffer either.
+  if (!wasActive && !slots[0].data) return;
+  if (xSemaphoreTake(writeLock, 0) != pdTRUE) return;  // writing the last buffer: next pass
+  if (uxQueueMessagesWaiting(filledSlots) == 0) {
+    if (!wasActive) {
+      {
+        SdIoMutex::Lock sdLock;
+        closeFile();  // the writer reopened it for a paused download's last buffers
+      }
+      freeSlotBuffers();  // paused or finished, and nothing left to write: give the 1.5 MB back
+    } else {
+      {
+        SdIoMutex::Lock sdLock;
+        closeFile();
+      }
+      if (taskFinished) {
+        meta.complete = true;
+        AbsLocal::write(meta);
+      }
+      xSemaphoreTake(lock, portMAX_DELAY);
+      current.active = false;
+      current.done = taskFinished;
+      xSemaphoreGive(lock);
+    }
   }
-  if (taskFinished) {
-    meta.complete = true;
-    AbsLocal::write(meta);
-  }
-  xSemaphoreTake(lock, portMAX_DELAY);
-  current.active = false;
-  current.done = taskFinished;
-  xSemaphoreGive(lock);
+  xSemaphoreGive(writeLock);
 }
 
 Status status() {
