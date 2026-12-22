@@ -42,6 +42,13 @@ void markRows(int top, int bottom);
  */
 void clean();
 
+/**
+ * Rest after each scan, in ms (at least 1). EPDiy's helper tasks take CPU on both cores during a
+ * scan, so the game lengthens this while its emulator falls behind and shortens it again after.
+ */
+void setRestMs(int ms);
+int restMs();
+
 /** Completed scans since begin(). */
 uint32_t scans();
 /** Microseconds spent preparing scans (the CPU side) since begin(). */

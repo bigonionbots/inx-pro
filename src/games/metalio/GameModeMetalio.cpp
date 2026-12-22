@@ -48,6 +48,11 @@ constexpr int64_t kFrameUs = 16743;  // 59.73 Hz
 constexpr int64_t kMaxLagUs = 4 * kFrameUs;
 constexpr uint32_t kSaveIdleMs = 3000;
 constexpr uint32_t kStatsMs = 4000;
+// Adaptive pacing: behind the Game Boy's clock by more than a frame, rest the scanner longer
+// (quickly); on time, rest it less (slowly). Settles at the most scans that keep full speed.
+constexpr uint32_t kPaceStepMs = 50;
+constexpr int kRestUpMs = 3;
+constexpr int kRestMaxMs = 60;
 
 // The screen in portrait, as the normal UI draws it: screen x maps to panel row 683 - x, screen y
 // to panel column y.
@@ -353,6 +358,9 @@ void run() {
   uint64_t statsPrepareUs = ScanVideo::prepareUs();
   uint32_t lastYield = millis();
   int64_t nextFrame = esp_timer_get_time();
+  uint32_t lastPace = millis();
+  int restMin = 1000;
+  int restMax = 0;
 
   for (;;) {
     gpio.update();
@@ -366,6 +374,10 @@ void run() {
 
     int64_t now = esp_timer_get_time();
     if (now < nextFrame) {  // ahead of the Game Boy's clock: sleep (also feeds the idle task)
+      if (millis() - lastPace >= kPaceStepMs) {
+        ScanVideo::setRestMs(ScanVideo::restMs() - 1);
+        lastPace = millis();
+      }
       vTaskDelay(pdMS_TO_TICKS(std::max<int64_t>(1, (nextFrame - now) / 1000)));
       lastYield = millis();
       continue;
@@ -385,6 +397,12 @@ void run() {
     statsEmuUs += static_cast<uint32_t>(esp_timer_get_time() - started);
     nextFrame += kFrameUs;
     ++statsFrames;
+    if (esp_timer_get_time() - nextFrame > kFrameUs && millis() - lastPace >= kPaceStepMs) {
+      ScanVideo::setRestMs(std::min(kRestMaxMs, ScanVideo::restMs() + kRestUpMs));
+      lastPace = millis();
+    }
+    restMin = std::min(restMin, ScanVideo::restMs());
+    restMax = std::max(restMax, ScanVideo::restMs());
     drawFrame(gbs_lcd());
 
     if (gbs_take_cart_ram_written()) {
@@ -400,13 +418,15 @@ void run() {
     if (elapsed >= kStatsMs) {
       const uint32_t scans = ScanVideo::scans() - statsScans;
       const uint64_t prepareUs = ScanVideo::prepareUs() - statsPrepareUs;
-      INX_SERIAL.printf("[GAMEMODE] emu %lu fps (%lu.%lu ms/frame), scans %lu/s (prepare %lu.%lu ms each)\n",
+      INX_SERIAL.printf("[GAMEMODE] emu %lu fps (%lu.%lu ms/frame), scans %lu/s (prepare %lu.%lu ms each), rest %d..%d ms\n",
                         static_cast<unsigned long>(statsFrames * 1000 / elapsed),
                         static_cast<unsigned long>(statsFrames ? statsEmuUs / statsFrames / 1000 : 0),
                         static_cast<unsigned long>(statsFrames ? statsEmuUs / statsFrames / 100 % 10 : 0),
                         static_cast<unsigned long>(scans * 1000 / elapsed),
                         static_cast<unsigned long>(scans ? prepareUs / scans / 1000 : 0),
-                        static_cast<unsigned long>(scans ? prepareUs / scans / 100 % 10 : 0));
+                        static_cast<unsigned long>(scans ? prepareUs / scans / 100 % 10 : 0), restMin, restMax);
+      restMin = 1000;
+      restMax = 0;
       statsStart = millis();
       statsFrames = 0;
       statsEmuUs = 0;

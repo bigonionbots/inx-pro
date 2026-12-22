@@ -60,6 +60,7 @@ std::atomic<bool> gRunning{false};
 std::atomic<bool> gCleanRequested{false};
 std::atomic<uint32_t> gScans{0};
 std::atomic<uint64_t> gPrepareUs{0};
+std::atomic<int> gRestMs{1};
 
 void* psram(const size_t bytes) { return heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 
@@ -133,7 +134,7 @@ void scanTask(void*) {
                   static_cast<enum EpdDrawMode>(MODE_DU | MODE_PACKING_1PPB_DIFFERENCE), 25, gLines, nullptr,
                   &kWaveform, nullptr);
     gScans.fetch_add(1);
-    vTaskDelay(1);  // let the idle task run (task watchdog)
+    vTaskDelay(pdMS_TO_TICKS(gRestMs.load()));  // the game's share of the CPU; also feeds the idle task
   }
   gTask = nullptr;
   vTaskDelete(nullptr);
@@ -193,6 +194,9 @@ void clean() {
   gCleanRequested.store(true);
   if (gWake) xSemaphoreGive(gWake);
 }
+
+void setRestMs(const int ms) { gRestMs.store(ms < 1 ? 1 : (ms > 100 ? 100 : ms)); }
+int restMs() { return gRestMs.load(); }
 
 uint32_t scans() { return gScans.load(); }
 uint64_t prepareUs() { return gPrepareUs.load(); }
