@@ -48,8 +48,9 @@ constexpr int64_t kFrameUs = 16743;  // 59.73 Hz
 constexpr int64_t kMaxLagUs = 4 * kFrameUs;
 constexpr uint32_t kSaveIdleMs = 3000;
 constexpr uint32_t kStatsMs = 4000;
-// Adaptive pacing: behind the Game Boy's clock by more than a frame, rest the scanner longer
-// (quickly); on time, rest it less (slowly). Settles at the most scans that keep full speed.
+// Adaptive pacing: behind the Game Boy's clock by more than a frame, rest the scanner 3 ms longer;
+// on time, a quarter less (at least 1 ms), every step. The rest falls from its 60 ms cap to a few
+// ms in about half a second, so one slow frame does not hold the screen at ~13 scans a second.
 constexpr uint32_t kPaceStepMs = 50;
 constexpr int kRestUpMs = 3;
 constexpr int kRestMaxMs = 60;
@@ -375,7 +376,8 @@ void run() {
     int64_t now = esp_timer_get_time();
     if (now < nextFrame) {  // ahead of the Game Boy's clock: sleep (also feeds the idle task)
       if (millis() - lastPace >= kPaceStepMs) {
-        ScanVideo::setRestMs(ScanVideo::restMs() - 1);
+        const int rest = ScanVideo::restMs();
+        ScanVideo::setRestMs(rest - std::max(1, rest / 4));
         lastPace = millis();
       }
       vTaskDelay(pdMS_TO_TICKS(std::max<int64_t>(1, (nextFrame - now) / 1000)));
