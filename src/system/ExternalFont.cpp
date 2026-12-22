@@ -712,8 +712,10 @@ bool ExternalFont::bitmapCacheLookup(uint32_t offset, uint32_t length, uint8_t* 
   if (!s_bitmapCache || !outputBuffer || !bitmapCacheCanStore(offset, length)) {
     return false;
   }
+  const uint8_t weight = m_isTtf ? TextWeight::active() : 0;
   for (size_t i = 0; i < kGlyphBitmapCacheSlots; ++i) {
-    if (s_bitmapCache[i].owner == this && s_bitmapCache[i].length == length && s_bitmapCache[i].offset == offset) {
+    if (s_bitmapCache[i].owner == this && s_bitmapCache[i].length == length && s_bitmapCache[i].offset == offset &&
+        s_bitmapCache[i].weight == weight) {
       memcpy(outputBuffer, s_bitmapCache[i].data, length);
       s_bitmapCache[i].stamp = ++s_bitmapCacheGen;
       return true;
@@ -741,6 +743,7 @@ void ExternalFont::bitmapCacheStore(uint32_t offset, uint32_t length, const uint
   s_bitmapCache[slot].owner = this;
   s_bitmapCache[slot].offset = offset;
   s_bitmapCache[slot].length = static_cast<uint16_t>(length);
+  s_bitmapCache[slot].weight = m_isTtf ? TextWeight::active() : 0;
   memcpy(s_bitmapCache[slot].data, data, length);
   s_bitmapCache[slot].stamp = ++s_bitmapCacheGen;
 }

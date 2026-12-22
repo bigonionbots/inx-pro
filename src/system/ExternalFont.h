@@ -100,6 +100,7 @@ class ExternalFont {
     const ExternalFont* owner = nullptr;
     uint32_t offset = 0;
     uint16_t length = 0;
+    uint8_t weight = 0;  // TextWeight step a TrueType glyph was rasterized with (0 for bitmap fonts)
     uint32_t stamp = 0;
     uint8_t data[kGlyphBitmapCacheMaxBytes] = {};
   };
