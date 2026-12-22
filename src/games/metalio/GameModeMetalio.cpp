@@ -289,6 +289,21 @@ bool touchAt(const bool pressEdge, int& x, int& y) {
   return true;
 }
 
+/** Joypad bits from every finger down (up to two on the Plus). */
+uint8_t touchButtons() {
+  float nativeX[2];
+  float nativeY[2];
+  const int count = gpio.touchContacts(nativeX, nativeY, 2);
+  uint8_t pressed = 0;
+  for (int i = 0; i < count; ++i) {
+    float nx = 0.0f;
+    float ny = 0.0f;
+    inx::touch::nativeToScreen(GfxRenderer::Portrait, nativeX[i], nativeY[i], nx, ny);
+    pressed |= buttonsAt(static_cast<int>(nx * kScreenW), static_cast<int>(ny * kScreenH), kScreenW, kScreenH);
+  }
+  return pressed;
+}
+
 [[noreturn]] void leave(const char* why) {
   INX_SERIAL.printf("[GAMEMODE] leaving: %s\n", why);
   ScanVideo::stop();
@@ -362,7 +377,7 @@ void run() {
     if (gpio.isPressed(HalGPIO::BTN_DOWN)) buttons |= GBS_B;
     if (gpio.isPressed(HalGPIO::BTN_CONFIRM)) buttons |= GBS_START;
     if (gpio.isPressed(HalGPIO::BTN_BACK)) buttons |= GBS_SELECT;
-    if (touchAt(false, tx, ty)) buttons |= buttonsAt(tx, ty, kScreenW, kScreenH);
+    buttons |= touchButtons();
     gbs_set_buttons(buttons);
 
     const int64_t started = esp_timer_get_time();

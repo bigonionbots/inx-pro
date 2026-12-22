@@ -10,6 +10,8 @@
 #include <PowerManager.h>
 #include <Rtc.h>
 #include <Wire.h>
+
+#include <algorithm>
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 #include <esp_system.h>
@@ -194,6 +196,23 @@ bool HalGPIO::isTouchPressed() const { return inputMgr.isTouchPressed(); }
 bool HalGPIO::wasTouchPressedAt(float& nx, float& ny) const { return inputMgr.wasTouchPressedAt(nx, ny); }
 
 bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const { return inputMgr.isTouchHeldAt(nx, ny); }
+
+int HalGPIO::touchContacts(float* nx, float* ny, const int max) const {
+  if (!inputMgr.isTouchPressed()) return 0;
+  const auto& t = BoardConfig::ACTIVE.touch;
+  const float w = t.rawMaxX > t.rawMinX ? static_cast<float>(t.rawMaxX - t.rawMinX) : 1.0f;
+  const float h = t.rawMaxY > t.rawMinY ? static_cast<float>(t.rawMaxY - t.rawMinY) : 1.0f;
+  const InputManager::TouchSnapshot snapshot = inputMgr.getTouchSnapshot();
+  int count = 0;
+  for (int i = 0; i < snapshot.count && i < InputManager::MAX_TOUCH_CONTACTS && count < max; ++i) {
+    const InputManager::TouchPoint& p = snapshot.points[i].point;
+    if (!p.valid) continue;
+    nx[count] = std::min(1.0f, std::max(0.0f, p.x / w));
+    ny[count] = std::min(1.0f, std::max(0.0f, p.y / h));
+    ++count;
+  }
+  return count;
+}
 
 bool HalGPIO::wasTouchActivity() const { return inputMgr.wasTouchActivity(); }
 

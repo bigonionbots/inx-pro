@@ -67,6 +67,11 @@ class HalGPIO {
   bool isTouchPressed() const;
   bool wasTouchPressedAt(float& nx, float& ny) const;
   bool isTouchHeldAt(float& nx, float& ny) const;
+  /**
+   * Fingers down now (the Plus reports up to two), panel-native and normalized like isTouchHeldAt(),
+   * even during a two-finger contact (when isTouchHeldAt() reports none). Returns how many.
+   */
+  int touchContacts(float* nx, float* ny, int max) const;
   bool wasTouchActivity() const;
   bool wasTouchTap(float& nx, float& ny) const;
   unsigned long lastTouchHeldMs() const;

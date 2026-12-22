@@ -5,8 +5,8 @@
  * @brief Portrait Game Boy layout and touch hit testing, shared by GameBoyActivity (normal UI)
  *        and the Metalio game mode (games/metalio/GameModeMetalio.h).
  *
- * Positions follow the screen size (684 x 1216 on the Metalio): the 4x frame at the top, the
- * D-pad bottom left, A and B bottom right, SELECT and START along the bottom, Exit (and the game
+ * Positions follow the screen size (684 x 1216 on the Metalio): the 4x frame at the top, A and B
+ * high on the right, the D-pad low on the left, SELECT and START bottom right, Exit (and the game
  * mode's Clean) in the top bar.
  */
 
@@ -40,17 +40,13 @@ struct Box {
 inline int lcdX(const int screenW) { return (screenW - LCD_W) / 2; }
 inline int controlsTop() { return LCD_Y + LCD_H + 24; }
 
-inline Pad dpad(const int screenW, const int screenH) {
-  return {screenW / 4, (controlsTop() + screenH - 90) / 2, 130, 46, 28};
-}
-inline Round buttonA(const int screenW, const int screenH) {
-  return {screenW - 90, dpad(screenW, screenH).cy - 50, 60};
-}
-inline Round buttonB(const int screenW, const int screenH) {
-  return {screenW - 230, dpad(screenW, screenH).cy + 40, 60};
-}
-inline Box buttonSelect(const int screenW, const int screenH) { return {screenW / 2 - 150, screenH - 84, 130, 52}; }
-inline Box buttonStart(const int screenW, const int screenH) { return {screenW / 2 + 20, screenH - 84, 130, 52}; }
+// The Metalio's touch controller cannot tell two fingers apart on the same horizontal line, so the
+// D-pad (low, left) and A/B (high, right) never share one: a thumb on each always reads as two.
+inline Pad dpad(const int screenW, const int screenH) { return {screenW / 4, screenH - 200, 125, 44, 26}; }
+inline Round buttonA(const int screenW, const int /*screenH*/) { return {screenW - 90, controlsTop() + 75, 56}; }
+inline Round buttonB(const int screenW, const int /*screenH*/) { return {screenW - 225, controlsTop() + 115, 56}; }
+inline Box buttonSelect(const int screenW, const int screenH) { return {screenW - 300, screenH - 84, 130, 52}; }
+inline Box buttonStart(const int screenW, const int screenH) { return {screenW - 150, screenH - 84, 130, 52}; }
 inline Box buttonExit(const int screenW) { return {screenW - BUTTON_W - 8, 8, BUTTON_W, BAR_H - 16}; }
 /** Game mode only: a full clearing refresh against ghosting. */
 inline Box buttonClean(const int screenW) { return {screenW - 2 * BUTTON_W - 20, 8, BUTTON_W, BAR_H - 16}; }
