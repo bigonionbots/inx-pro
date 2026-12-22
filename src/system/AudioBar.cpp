@@ -77,7 +77,7 @@ int slotCenterX(const GfxRenderer& r, const int i) { return slotsLeft() + slotWi
 
 bool excluded(const Activity* screen) {
   if (!screen) return true;
-  static constexpr const char* kFullScreen[] = {"AudioPlayer", "Sleep", "BootActivity", "ImageViewer", "FullScreenMessage", "USB"};
+  static constexpr const char* kFullScreen[] = {"AudioPlayer", "Sleep", "BootActivity", "ImageViewer", "FullScreenMessage", "USB", "GameBoy"};
   for (const char* name : kFullScreen) {
     if (std::strcmp(screen->getName(), name) == 0) return true;
   }

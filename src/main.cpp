@@ -74,6 +74,9 @@ void metalioWifiPreinit();
 #include "plex/PlexClient.h"
 #if INX_HAS_PUZZLES
 #include "activity/settings/GamesMenuActivity.h"
+#if INX_HAS_GAMES
+#include "games/GameBoyActivity.h"
+#endif
 #include "activity/settings/PuzzleActivity.h"
 #endif
 #if INX_HAS_IF
@@ -533,6 +536,13 @@ void onOpenMusicDownloads() {
 void onGoToGames() {
   switchTo<GamesMenuActivity>(render, input, [] { onGoToHome(); });
 }
+
+#if INX_HAS_GAMES
+/** Games -> Game Boy: the ROMs in /Games; back returns to Games. */
+void onGoToGameBoy() {
+  switchTo<GameBoyActivity>(render, input, [] { onGoToGames(); });
+}
+#endif
 
 #if INX_HAS_IF
 /** Games -> Stories: interactive fiction on the card. */
