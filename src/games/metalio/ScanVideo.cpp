@@ -1,0 +1,202 @@
+/**
+ * @file ScanVideo.cpp
+ * @brief Definitions for ScanVideo (see the header).
+ */
+
+#include "ScanVideo.h"
+
+#if INX_HAS_GAMES && FREEINK_DEVICE_METALIO_EINK4_PLUS
+
+#include <Arduino.h>
+#include <MetalioPlusEpdBoard.h>
+#include <esp_heap_caps.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+
+#include <atomic>
+#include <cstring>
+
+extern "C" {
+#include <epd_display.h>
+#include <epdiy.h>
+}
+
+namespace ScanVideo {
+
+namespace {
+
+// One phase per scan. EPDiy's difference packing holds one byte per pixel, the new level in the
+// high nibble and the old in the low; the table is indexed [new][old / 4], 2 bits per old level
+// (code 1 darkens, 2 lightens). A pixel being driven to black reads 0x0F (white to black), to
+// white 0xF0; an idle pixel reads 0x00 or 0xFF (no change, no drive).
+constexpr uint8_t DRIVE_BLACK = 0x0F;
+constexpr uint8_t DRIVE_WHITE = 0xF0;
+constexpr uint8_t IDLE_BLACK = 0x00;
+constexpr uint8_t IDLE_WHITE = 0xFF;
+
+uint8_t gScanLut[1][16][4];
+const EpdWaveformTempInterval kIntervals[] = {{-100, 100}};
+const EpdWaveformPhases kPhases = {1, reinterpret_cast<const uint8_t*>(gScanLut), nullptr};
+const EpdWaveformPhases* const kRanges[] = {&kPhases};
+const EpdWaveformMode kMode = {MODE_DU, 1, const_cast<const EpdWaveformPhases**>(kRanges)};
+const EpdWaveformMode* const kModes[] = {&kMode};
+const EpdWaveform kWaveform = {1, 1, const_cast<const EpdWaveformMode**>(kModes), kIntervals};
+
+uint8_t* gTarget = nullptr;    // what the game wants shown (1 bpp, 1 = black)
+uint8_t* gShown = nullptr;     // what the panel is being driven to (1 bpp)
+uint8_t* gDriving = nullptr;   // pixels still being driven (1 bpp)
+uint8_t* gCounters = nullptr;  // scans left per driven pixel
+uint8_t* gFrame = nullptr;     // EPDiy difference frame, 1 byte per pixel
+bool* gLines = nullptr;        // rows with a pixel to drive in the next scan
+volatile uint8_t gMarked[HEIGHT];
+uint8_t gSettling[HEIGHT];
+int gPasses = 4;
+
+TaskHandle_t gTask = nullptr;
+SemaphoreHandle_t gWake = nullptr;
+std::atomic<bool> gRunning{false};
+std::atomic<bool> gCleanRequested{false};
+std::atomic<uint32_t> gScans{0};
+std::atomic<uint64_t> gPrepareUs{0};
+
+void* psram(const size_t bytes) { return heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+
+/** Updates row `r`'s drive codes for the next scan; true if any of its pixels is driven in it. */
+bool prepareRow(const int r) {
+  const size_t rowStart = static_cast<size_t>(r) * ROW_BYTES;
+  uint8_t* frameRow = gFrame + static_cast<size_t>(r) * WIDTH;
+  uint8_t* counterRow = gCounters + static_cast<size_t>(r) * WIDTH;
+  bool driven = false;
+  for (int b = 0; b < ROW_BYTES; ++b) {
+    const uint8_t t = gTarget[rowStart + b];
+    uint8_t s = gShown[rowStart + b];
+    uint8_t d = gDriving[rowStart + b];
+    const uint8_t changed = t ^ s;
+    if ((changed | d) == 0) continue;
+    for (int k = 7; k >= 0; --k) {
+      const uint8_t m = static_cast<uint8_t>(1u << k);
+      const int x = b * 8 + (7 - k);
+      if (changed & m) {  // a new colour: drive it for gPasses scans, starting with this one
+        counterRow[x] = static_cast<uint8_t>(gPasses);
+        frameRow[x] = (t & m) ? DRIVE_BLACK : DRIVE_WHITE;
+        d |= m;
+      } else if (d & m) {  // still settling: one scan fewer; idle once it has had them all
+        if (--counterRow[x] == 0) {
+          frameRow[x] = (s & m) ? IDLE_BLACK : IDLE_WHITE;
+          d &= static_cast<uint8_t>(~m);
+        }
+      }
+    }
+    s ^= changed;
+    gShown[rowStart + b] = s;
+    gDriving[rowStart + b] = d;
+    if (d) driven = true;
+  }
+  return driven;
+}
+
+void doClean() {
+  epd_clear();
+  std::memset(gShown, 0, static_cast<size_t>(ROW_BYTES) * HEIGHT);
+  std::memset(gDriving, 0, static_cast<size_t>(ROW_BYTES) * HEIGHT);
+  std::memset(gFrame, IDLE_WHITE, static_cast<size_t>(WIDTH) * HEIGHT);
+  for (int r = 0; r < HEIGHT; ++r) {
+    gMarked[r] = 1;
+    gSettling[r] = 0;
+  }
+}
+
+void scanTask(void*) {
+  while (gRunning.load()) {
+    if (gCleanRequested.exchange(false)) doClean();
+    const int64_t started = esp_timer_get_time();
+    bool any = false;
+    for (int r = 0; r < HEIGHT; ++r) {
+      if (!gMarked[r] && !gSettling[r]) {
+        gLines[r] = false;
+        continue;
+      }
+      gMarked[r] = 0;  // before reading the row: a later mark brings it back next scan
+      const bool driven = prepareRow(r);
+      gLines[r] = driven;
+      gSettling[r] = driven ? 1 : 0;
+      any = any || driven;
+    }
+    gPrepareUs.fetch_add(static_cast<uint64_t>(esp_timer_get_time() - started));
+    if (!any) {
+      xSemaphoreTake(gWake, pdMS_TO_TICKS(20));  // nothing to drive: wait for the game
+      continue;
+    }
+    epd_draw_base(epd_full_screen(), gFrame, epd_full_screen(),
+                  static_cast<enum EpdDrawMode>(MODE_DU | MODE_PACKING_1PPB_DIFFERENCE), 25, gLines, nullptr,
+                  &kWaveform, nullptr);
+    gScans.fetch_add(1);
+    vTaskDelay(1);  // let the idle task run (task watchdog)
+  }
+  gTask = nullptr;
+  vTaskDelete(nullptr);
+}
+
+}  // namespace
+
+void panelUp() {
+  epd_init(&freeink::metalioplus::epdBoard(), &E0470A14_AF, EPD_LUT_64K);
+  epd_set_vcom(freeink::metalioplus::DEFAULT_VCOM_MV);
+  epd_poweron();
+  epd_clear();
+}
+
+bool begin(const int passes) {
+  gPasses = passes < 1 ? 1 : (passes > 200 ? 200 : passes);
+  std::memset(gScanLut, 0, sizeof(gScanLut));
+  gScanLut[0][0][3] = 0x01;   // new 0 (black), old 15 (white): darken
+  gScanLut[0][15][0] = 0x80;  // new 15 (white), old 0 (black): lighten
+
+  gTarget = static_cast<uint8_t*>(psram(static_cast<size_t>(ROW_BYTES) * HEIGHT));
+  gShown = static_cast<uint8_t*>(psram(static_cast<size_t>(ROW_BYTES) * HEIGHT));
+  gDriving = static_cast<uint8_t*>(psram(static_cast<size_t>(ROW_BYTES) * HEIGHT));
+  gCounters = static_cast<uint8_t*>(psram(static_cast<size_t>(WIDTH) * HEIGHT));
+  gFrame = static_cast<uint8_t*>(psram(static_cast<size_t>(WIDTH) * HEIGHT));
+  gLines = static_cast<bool*>(psram(HEIGHT * sizeof(bool)));
+  gWake = xSemaphoreCreateBinary();
+  if (!gTarget || !gShown || !gDriving || !gCounters || !gFrame || !gLines || !gWake) return false;
+  std::memset(gFrame, IDLE_WHITE, static_cast<size_t>(WIDTH) * HEIGHT);
+  for (int r = 0; r < HEIGHT; ++r) gMarked[r] = gSettling[r] = 0;
+
+  gRunning.store(true);
+  if (xTaskCreatePinnedToCore(scanTask, "scan_video", 6144, nullptr, 5, &gTask, 0) != pdPASS) {
+    gRunning.store(false);
+    return false;
+  }
+  return true;
+}
+
+void stop() {
+  gRunning.store(false);
+  if (gWake) xSemaphoreGive(gWake);
+  for (int i = 0; i < 100 && gTask; ++i) vTaskDelay(pdMS_TO_TICKS(10));
+  epd_poweroff();
+}
+
+uint8_t* target() { return gTarget; }
+
+void markRows(int top, int bottom) {
+  if (top < 0) top = 0;
+  if (bottom >= HEIGHT) bottom = HEIGHT - 1;
+  for (int r = top; r <= bottom; ++r) gMarked[r] = 1;
+  if (gWake) xSemaphoreGive(gWake);
+}
+
+void clean() {
+  gCleanRequested.store(true);
+  if (gWake) xSemaphoreGive(gWake);
+}
+
+uint32_t scans() { return gScans.load(); }
+uint64_t prepareUs() { return gPrepareUs.load(); }
+
+}  // namespace ScanVideo
+
+#endif

@@ -20,6 +20,7 @@
 
 #include "activity/page/SubPage.h"
 #include "games/PanelScanTest.h"
+#include "games/metalio/GameModeMetalio.h"
 #include "games/gb/GbSession.h"
 #include "system/Fonts.h"
 #include "system/MappedInputManager.h"
@@ -215,7 +216,7 @@ void GameBoyActivity::listLoop() {
     if (y >= listTop && y < listTop + rowsPerPage * rowHeight) {
       const int index = page * rowsPerPage + (y - listTop) / rowHeight;
       if (index < static_cast<int>(roms.size())) {
-        if (!startGame(std::string(kRomDirectory) + "/" + roms[index])) renderList();
+        play(std::string(kRomDirectory) + "/" + roms[index]);
       }
     }
     return;
@@ -227,12 +228,20 @@ void GameBoyActivity::listLoop() {
     page = (page + 1) % pages;
     renderList();
   } else if (mappedInput.wasPressed(MappedInputManager::Button::Confirm) && !roms.empty()) {
-    if (!startGame(std::string(kRomDirectory) + "/" + roms[page * rowsPerPage])) renderList();
+    play(std::string(kRomDirectory) + "/" + roms[page * rowsPerPage]);
   }
 }
 
+void GameBoyActivity::play(const std::string& path) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  GameModeMetalio::launch(path.c_str());  // restarts into game mode, which drives the panel itself
+#else
+  if (!startGame(path)) renderList();
+#endif
+}
+
 // ---------------------------------------------------------------------------------------------
-// Game
+// Game (in the normal UI)
 
 bool GameBoyActivity::startGame(const std::string& path) {
   message.clear();

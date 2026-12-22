@@ -77,6 +77,7 @@ void metalioWifiPreinit();
 #if INX_HAS_GAMES
 #include "games/GameBoyActivity.h"
 #include "games/PanelScanTest.h"
+#include "games/metalio/GameModeMetalio.h"
 #endif
 #include "activity/settings/PuzzleActivity.h"
 #endif
@@ -896,7 +897,9 @@ void setup() {
 
   MARK_BOOT_RAM("sd+gpio");
 #if INX_HAS_GAMES && FREEINK_DEVICE_METALIO_EINK4_PLUS
-  // The panel scan experiment owns the panel itself, so it runs before the SDK display starts.
+  // Game mode and the panel scan experiment own the panel themselves, so they run before the SDK
+  // display starts.
+  if (GameModeMetalio::pending()) GameModeMetalio::run();
   if (PanelScanTest::pending()) PanelScanTest::run();
   if (sdCardAvailable) PanelScanTest::printPreviousResults();
 #endif

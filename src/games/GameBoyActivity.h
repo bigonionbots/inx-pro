@@ -66,6 +66,8 @@ class GameBoyActivity final : public Activity {
   void scanRoms();
   void renderList();
   void listLoop();
+  /** Opens a ROM: game mode on the Metalio (a restart), else the in-UI screen below. */
+  void play(const std::string& path);
 
   bool startGame(const std::string& path);
   void stopGame();
