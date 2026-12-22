@@ -457,6 +457,9 @@ void GameBoyActivity::gameLoop() {
 
   // Show the newest frame whenever the panel is free (a fast refresh takes ~0.2 s).
   if (lcdChanged && !renderer.isRefreshBusy()) {
+    // The display swaps its two buffers after each refresh: the one drawn into next still holds an
+    // older screen (at first the ROM list). Start from what is on the panel, then draw the frame.
+    renderer.syncWriteBufferFromActive();
     drawFrame();
     renderer.displayBufferAsync(HalDisplay::FAST_REFRESH);
     lcdChanged = false;
