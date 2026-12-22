@@ -5,6 +5,7 @@
 
 #include "EpubActivity.h"
 
+#include <TextWeight.h>
 #include <Bitmap.h>
 #include <ArduinoJson.h>
 #include <Epub/Page.h>
@@ -2422,6 +2423,7 @@ uint32_t EpubActivity::preparedPageRenderSignature() {
   hash = addPreparedPageSignature(hash, static_cast<uint32_t>(bookSettings.darkMode));
   hash = addPreparedPageSignature(hash, static_cast<uint32_t>(READER_SETTINGS.readerImageGrayscale));
   hash = addPreparedPageSignature(hash, static_cast<uint32_t>(READER_SETTINGS.textAntiAliasing));
+  hash = addPreparedPageSignature(hash, static_cast<uint32_t>(bookSettings.textWeight));
   hash = addPreparedPageSignature(hash, static_cast<uint32_t>(refreshFrequencyPages()));
   return hash;
 }
@@ -2457,6 +2459,7 @@ void EpubActivity::scheduleIdlePreparedPage() {
 }
 
 bool EpubActivity::composePreparedForwardPage() {
+  TextWeight::setReader(bookSettings.textWeight);
 
 
   SemaphoreGuard layoutGuard(readerLayoutMutex_, pdMS_TO_TICKS(2));
@@ -2581,6 +2584,7 @@ void EpubActivity::runIdleSecondNextPage() {
 }
 
 bool EpubActivity::finishPreparedPageGrayscale(const PreparedPage& prepared) {
+  TextWeight::setReader(bookSettings.textWeight);
   if (!section || section->currentPage != prepared.pageIndex) {
     return false;
   }
@@ -3221,6 +3225,7 @@ void EpubActivity::renderContents(Page* page, const int orientedMarginTop,
                                   const int orientedMarginRight, const int orientedMarginBottom,
                                   const int orientedMarginLeft) {
   if (!page) return;
+  TextWeight::setReader(bookSettings.textWeight);
   TextTranslationGuard bookTextGuard(renderer.text, false);
   const int fontId = bookSettings.getReaderFontId();
   FontManager::ensureReaderLayoutFonts(fontId, renderer, false);

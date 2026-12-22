@@ -49,6 +49,8 @@ class ReaderSetting {
 
   uint8_t extraParagraphSpacing = 1;
   uint8_t textAntiAliasing = 0;
+  /** Outline-font stroke weight for new books, TextWeight steps 0..4 (2 = the font as drawn). */
+  uint8_t textWeight = 2;
 
   /** Selected /dictionaries/<folder> for EPUB dictionary lookup. Empty = none selected. */
   char dictionaryFolder[64] = "";

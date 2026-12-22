@@ -6,7 +6,10 @@
 #include "SettingsDrawer.h"
 #include "system/UiLayout.h"
 
+#include <TextWeight.h>
+
 #include <algorithm>
+#include <iterator>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -52,6 +55,8 @@
 constexpr int LIST_ITEM_HEIGHT = UiLayout::LIST_ITEM_HEIGHT;
 
 namespace {
+/** Font weight steps (TextWeight), lightest first; "Standard" is the font as drawn. */
+const char* const kTextWeightNames[TextWeight::kCount] = {"Thinnest", "Thin", "Standard", "Bold", "Boldest"};
 const char* statusBarItemName(const StatusBarItem item) {
   static const char* names[] = {"None",       "Page Numbers",   "Percentage",   "Chapter Title",      "Battery Icon",
                                 "Battery %",  "Battery Icon+%", "Progress Bar", "Progress Bar+%",     "Page Bars",
@@ -521,6 +526,22 @@ void SettingsDrawer::setupMenu() {
       s.markCustomSettings();
     };
     menuItems.push_back(textSpaceEntry);
+
+    MenuEntry textWeightEntry;
+    textWeightEntry.item = MenuItem::TextWeight;
+    textWeightEntry.group = GroupType::LAYOUT;
+    textWeightEntry.name = "Font weight";
+    textWeightEntry.getValueText = [](const BookSettings& s) -> const char* {
+      return kTextWeightNames[s.textWeight < TextWeight::kCount ? s.textWeight : TextWeight::kStandard];
+    };
+    textWeightEntry.change = [](BookSettings& s, int delta) {
+      const int newVal = static_cast<int>(s.textWeight) + delta;
+      if (newVal >= 0 && newVal < TextWeight::kCount) {
+        s.textWeight = static_cast<uint8_t>(newVal);
+        s.markCustomSettings();
+      }
+    };
+    menuItems.push_back(textWeightEntry);
 
     MenuEntry extraParaEntry;
     extraParaEntry.item = MenuItem::ExtraParagraphSpacing;
@@ -1467,6 +1488,7 @@ bool SettingsDrawer::isDropdownItem(const MenuItem item) const {
     case MenuItem::ReadingOrientation:
     case MenuItem::PageAutoTurn:
     case MenuItem::ReadingGuideLines:
+    case MenuItem::TextWeight:
     case MenuItem::StatusBarLeft:
     case MenuItem::StatusBarMiddle:
     case MenuItem::StatusBarRight:
@@ -1520,6 +1542,9 @@ void SettingsDrawer::openSelector(const int menuIndex) {
   } else if (item == MenuItem::ReadingGuideLines) {
     selectorOptions_ = {"Off", "Grid", "Notebook"};
     current = settings.readingGuideLinesEnabled;
+  } else if (item == MenuItem::TextWeight) {
+    selectorOptions_.assign(std::begin(kTextWeightNames), std::end(kTextWeightNames));
+    current = settings.textWeight < TextWeight::kCount ? settings.textWeight : TextWeight::kStandard;
   } else if (item == MenuItem::StatusBarLeft || item == MenuItem::StatusBarMiddle || item == MenuItem::StatusBarRight) {
     for (int i = 0; i < static_cast<int>(StatusBarItem::STATUS_BAR_ITEM_COUNT); ++i) {
       selectorOptions_.emplace_back(statusBarItemName(static_cast<StatusBarItem>(i)));
@@ -1621,6 +1646,9 @@ void SettingsDrawer::commitSelectorSelection() {
     settings.markCustomSettings();
   } else if (item == MenuItem::ReadingGuideLines) {
     settings.readingGuideLinesEnabled = static_cast<uint8_t>(selectorSelected_);
+    settings.markCustomSettings();
+  } else if (item == MenuItem::TextWeight) {
+    settings.textWeight = static_cast<uint8_t>(selectorSelected_);
     settings.markCustomSettings();
   } else if (item == MenuItem::StatusBarLeft) {
     settings.statusBarLeft.item = static_cast<StatusBarItem>(selectorSelected_);
@@ -2200,6 +2228,7 @@ void SettingsDrawer::applyChange(int delta) {
       case MenuItem::ReaderPowerButton:
       case MenuItem::DarkMode:
       case MenuItem::ReadingGuideLines:
+      case MenuItem::TextWeight:  // drawn, not laid out: the page redraws, no re-pagination
         break;
       case MenuItem::StatusBarLeft:
       case MenuItem::StatusBarMiddle:

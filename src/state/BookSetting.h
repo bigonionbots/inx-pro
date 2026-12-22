@@ -6,6 +6,7 @@
  */
 
 #include <SDCardManager.h>
+#include <TextWeight.h>
 
 #include <algorithm>
 #include <cctype>
@@ -106,6 +107,8 @@ struct BookSettings {
 
   uint8_t extraParagraphSpacing = 1;
   uint8_t textAntiAliasing = 0;
+  /** Outline-font stroke weight, TextWeight steps 0..4 (2 = the font as drawn). Drawn, never laid out. */
+  uint8_t textWeight = TextWeight::kStandard;
   uint8_t hyphenationEnabled = 1;
   uint8_t bionicReadingEnabled = 0;
 
@@ -181,7 +184,8 @@ struct BookSettings {
   static constexpr size_t kSerializedSizeV6V7 = 24;
   static constexpr size_t kSerializedSizeV8 = kSerializedSizeV6V7 + sizeof(languageCode);
   static constexpr size_t kSerializedSizeV9 = kSerializedSizeV6V7 + 3 + sizeof(languageCode);
-  static constexpr size_t kSerializedSize = kSerializedSizeV9;
+  static constexpr size_t kSerializedSizeV10 = kSerializedSizeV9 + 1;  // + textWeight
+  static constexpr size_t kSerializedSize = kSerializedSizeV10;
 
   void markCustomSettings() {
     useCustomSettings = true;
@@ -242,6 +246,7 @@ struct BookSettings {
     paragraphCssIndentEnabled = paragraphCssIndentEnabled ? 1 : 0;
     extraParagraphSpacing = extraParagraphSpacing ? 1 : 0;
     textAntiAliasing = textAntiAliasing ? 1 : 0;
+    if (textWeight >= TextWeight::kCount) textWeight = TextWeight::kStandard;
     hyphenationEnabled = hyphenationEnabled ? 1 : 0;
     bionicReadingEnabled = bionicReadingEnabled ? 1 : 0;
     marginTop = std::min<uint8_t>(marginTop, 80);
@@ -336,6 +341,7 @@ struct BookSettings {
     std::memset(data + offset, 0, sizeof(languageCode));
     std::memcpy(data + offset, languageCode, std::min(sizeof(languageCode) - 1, std::strlen(languageCode)));
     offset += sizeof(languageCode);
+    data[offset++] = textWeight;
   }
 
   /**
@@ -463,6 +469,11 @@ struct BookSettings {
       languageCode[sizeof(languageCode) - 1] = '\0';
       offset += sizeof(languageCode);
     }
+    if (bytesAvailable >= offset + 1) {
+      textWeight = data[offset++];
+    } else {
+      textWeight = ReaderSetting::getInstance().textWeight;
+    }
     normalize();
 
     return true;
@@ -580,6 +591,7 @@ struct BookSettings {
 
     longPressChapterSkip = global.longPressChapterSkip;
     textAntiAliasing = global.textAntiAliasing;
+    textWeight = global.textWeight;
     orientation = global.orientation;
     pageAutoTurnSeconds = global.pageAutoTurnSeconds;
     readerImageGrayscale = global.readerImageGrayscale;
@@ -641,6 +653,7 @@ struct BookSettings {
 
     global.longPressChapterSkip = longPressChapterSkip;
     global.textAntiAliasing = textAntiAliasing;
+    global.textWeight = textWeight;
     global.orientation = orientation;
     global.pageAutoTurnSeconds = pageAutoTurnSeconds;
     global.readerSmartRefreshOnImages = readerSmartRefreshOnImages ? 1 : 0;
@@ -695,6 +708,7 @@ struct BookSettings {
            textSpace == other.textSpace && paragraphAlignment == other.paragraphAlignment &&
            paragraphCssIndentEnabled == other.paragraphCssIndentEnabled &&
            extraParagraphSpacing == other.extraParagraphSpacing && textAntiAliasing == other.textAntiAliasing &&
+           textWeight == other.textWeight &&
            hyphenationEnabled == other.hyphenationEnabled && bionicReadingEnabled == other.bionicReadingEnabled &&
            marginTop == other.marginTop && marginLeft == other.marginLeft && marginRight == other.marginRight &&
            marginBottom == other.marginBottom && orientation == other.orientation &&

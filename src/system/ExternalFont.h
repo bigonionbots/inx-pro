@@ -128,5 +128,6 @@ class ExternalFont {
   uint8_t* m_ttfBitmapBuffer = nullptr;
   size_t m_ttfBitmapBufferSize = 0;
   uint32_t m_ttfBitmapToken = 0;
+  uint8_t m_ttfBitmapWeight = 0xFF;  // TextWeight step the buffered glyph was rasterized with
   uint32_t m_ttfBitmapLength = 0;
 };

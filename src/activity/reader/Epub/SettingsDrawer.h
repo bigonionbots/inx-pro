@@ -153,6 +153,7 @@ class SettingsDrawer {
 
     LineHeight,
     TextSpace,
+    TextWeight,
     Alignment,
     ExtraParagraphSpacing,
     ParagraphCssIndent,

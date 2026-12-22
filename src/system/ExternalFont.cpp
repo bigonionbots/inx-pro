@@ -2,8 +2,10 @@
 
 #include <Arduino.h>
 #include <Utf8.h>
+#include <TextWeight.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -74,6 +76,42 @@ int roundedMetric(const float value) {
 
 
 constexpr float kReaderFontDpi = 150.0f;
+
+/**
+ * Coverage curve for a TextWeight step: 255 * (c / 255)^gamma, built once per step. Gamma above 1
+ * lightens edge pixels (thinner strokes), below 1 darkens them (heavier). Step 2 is the identity.
+ */
+const uint8_t* textWeightCurve(const uint8_t weight) {
+  static constexpr float kGamma[TextWeight::kCount] = {2.0f, 1.45f, 1.0f, 0.6f, 0.45f};
+  static uint8_t curves[TextWeight::kCount][256];
+  static bool built[TextWeight::kCount] = {};
+  if (weight >= TextWeight::kCount || weight == TextWeight::kStandard) return nullptr;
+  if (!built[weight]) {
+    for (int c = 0; c < 256; ++c) {
+      const float value = 255.0f * powf(static_cast<float>(c) / 255.0f, kGamma[weight]);
+      curves[weight][c] = static_cast<uint8_t>(std::clamp(static_cast<int>(value + 0.5f), 0, 255));
+    }
+    built[weight] = true;
+  }
+  return curves[weight];
+}
+
+/**
+ * Applies a TextWeight step to an 8-bit glyph coverage buffer in place. The boldest step first
+ * spreads every stroke one pixel right (each pixel takes the darker of itself and its left
+ * neighbour), inside the glyph box so advances and ink bounds stay as laid out.
+ */
+void applyTextWeight(uint8_t* coverage, const int width, const int height, const uint8_t weight) {
+  const uint8_t* curve = textWeightCurve(weight);
+  if (!curve) return;
+  for (int y = 0; y < height; ++y) {
+    uint8_t* row = coverage + static_cast<size_t>(y) * static_cast<size_t>(width);
+    if (weight == TextWeight::kBoldest) {
+      for (int x = width - 1; x > 0; --x) row[x] = std::max(row[x], row[x - 1]);
+    }
+    for (int x = 0; x < width; ++x) row[x] = curve[row[x]];
+  }
+}
 
 uint8_t quantizeReaderTextCoverage(const uint8_t coverage) {
 #if defined(FREEINK_DEVICE_MURPHY_M4)
@@ -825,7 +863,11 @@ bool ExternalFont::ensureTtfBitmap(const size_t metaSlot) {
     m_ttfBitmapLength = 0;
     return true;
   }
-  if (m_ttfBitmapToken == token && m_ttfBitmapBuffer && m_ttfBitmapLength >= glyph.dataLength) return true;
+  const uint8_t weight = TextWeight::active();
+  if (m_ttfBitmapToken == token && m_ttfBitmapWeight == weight && m_ttfBitmapBuffer &&
+      m_ttfBitmapLength >= glyph.dataLength) {
+    return true;
+  }
 
   const size_t pixelCount = static_cast<size_t>(glyph.width) * static_cast<size_t>(glyph.height);
   if (!m_ttfBitmapBuffer || m_ttfBitmapBufferSize < pixelCount) {
@@ -843,6 +885,7 @@ bool ExternalFont::ensureTtfBitmap(const size_t metaSlot) {
   if (glyphIndex == 0) return false;
   const float scale = ttfScaleForPointSize(font, m_ttfPointSize);
   stbtt_MakeGlyphBitmap(font, m_ttfBitmapBuffer, glyph.width, glyph.height, glyph.width, scale, scale, glyphIndex);
+  applyTextWeight(m_ttfBitmapBuffer, glyph.width, glyph.height, weight);
 
   for (size_t pixel = 0; pixel < pixelCount; pixel += 4) {
     uint8_t packed = 0;
@@ -856,6 +899,7 @@ bool ExternalFont::ensureTtfBitmap(const size_t metaSlot) {
     m_ttfBitmapBuffer[pixel / 4] = packed;
   }
   m_ttfBitmapToken = token;
+  m_ttfBitmapWeight = weight;
   m_ttfBitmapLength = glyph.dataLength;
   return true;
 }

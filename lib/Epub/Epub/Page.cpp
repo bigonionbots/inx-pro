@@ -13,6 +13,7 @@
 #include <JpegRender.h>
 #include <SDCardManager.h>
 #include <Serialization.h>
+#include <TextWeight.h>
 #include <Utf8.h>
 
 #include <algorithm>
@@ -1149,6 +1150,7 @@ bool Page::imageAt(const GfxRenderer& renderer, const int x, const int y, const 
 
 void Page::render(GfxRenderer& renderer, const int fontId, const int headerFontId, const int xOffset, const int yOffset,
                   bool skipImages, const ImageRenderMode imageMode, const bool skipOnlyGrayscaleImages) const {
+  TextWeight::Scope textWeight;  // the reader's stroke weight for this page's text only
   struct InvertedTextRegion {
     int16_t x;
     int16_t y;
