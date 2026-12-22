@@ -633,7 +633,8 @@ static inline int $(compare_sprites)(
 // (palette,color); the frontend expands these into a luminance histogram
 // post-frame. Counters are cleared on consume (cgb_hist_build), not per
 // frame; cgb_bg_used marks palettes holding data.
-static uint16_t cgb_bg_usage[8][256];
+/* Inx: [8][256], allocated by GbSession.c when a game opens, so a normal boot does not reserve it. */
+static uint16_t (*cgb_bg_usage)[256];
 static uint16_t cgb_obj_usage[8][4];
 static uint8_t cgb_bg_used;
 
@@ -970,7 +971,8 @@ static inline __attribute__((always_inline)) void __cgb_draw_tile_strip(
 // Remap 16 background pixels (t0 = lo plane, t1 = hi plane) through BGP to
 // 2bpp via a 256-entry LUT (4 pixels per lookup). Rebuilt lazily when BGP
 // changes (checked per scanline).
-static uint8_t dmg_bg_lut[256];
+/* Inx: 256 bytes, allocated by GbSession.c when a game opens. */
+static uint8_t* dmg_bg_lut;
 static uint8_t dmg_bg_lut_pal;
 static bool dmg_bg_lut_valid = false;
 
@@ -996,7 +998,8 @@ static inline __attribute__((always_inline)) void __dmg_rebuild_bg_lut(uint8_t p
 /* Per-segment LUT cache; the spam alternates few values (normal + black).
  * __draw: called from the relocated draw cluster, must share its section. */
 #define BGP_SEG_LUTS 4
-static uint8_t bgp_seg_lut[BGP_SEG_LUTS][256];
+/* Inx: [BGP_SEG_LUTS][256], allocated by GbSession.c when a game opens. */
+static uint8_t (*bgp_seg_lut)[256];
 static uint8_t bgp_seg_tag[BGP_SEG_LUTS];
 static bool bgp_seg_ok[BGP_SEG_LUTS];
 static uint8_t bgp_seg_next;

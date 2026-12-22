@@ -42,7 +42,7 @@ typedef struct
 #define APU_EVENT_PHASE_MASK 0x07u
 #define APU_EVENT_PHASE_VALID 0x40u
 #define APU_EVENT_PHASE_SKIP 0x80u
-static apu_event_t s_apu_events[APU_EVENT_CAP];
+PGB_COLD_BSS static apu_event_t s_apu_events[APU_EVENT_CAP];
 static uint16_t s_apu_event_count;
 
 /* Debug: skip rendering per channel (bit0=CH1,1=CH2,2=CH3,
@@ -233,7 +233,7 @@ static inline __attribute__((always_inline)) int get_audio_sample_rate(void)
     return FREQ_INC_REF / get_sample_replication();
 }
 
-static uint32_t precomputed_noise_freqs[8][16];
+PGB_COLD_BSS static uint32_t precomputed_noise_freqs[8][16];
 
 static inline __attribute__((always_inline)) bool calculate_new_sweep_freq(
     audio_data* audio, chan* c, int i

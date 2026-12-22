@@ -50,8 +50,8 @@ uint8_t* gDriving = nullptr;   // pixels still being driven (1 bpp)
 uint8_t* gCounters = nullptr;  // scans left per driven pixel
 uint8_t* gFrame = nullptr;     // EPDiy difference frame, 1 byte per pixel
 bool* gLines = nullptr;        // rows with a pixel to drive in the next scan
-volatile uint8_t gMarked[HEIGHT];
-uint8_t gSettling[HEIGHT];
+volatile uint8_t* gMarked = nullptr;  // rows changed since their last scan (heap: see begin())
+uint8_t* gSettling = nullptr;          // rows driven in the last scan
 int gPasses = 4;
 
 TaskHandle_t gTask = nullptr;
@@ -161,8 +161,13 @@ bool begin(const int passes) {
   gCounters = static_cast<uint8_t*>(psram(static_cast<size_t>(WIDTH) * HEIGHT));
   gFrame = static_cast<uint8_t*>(psram(static_cast<size_t>(WIDTH) * HEIGHT));
   gLines = static_cast<bool*>(psram(HEIGHT * sizeof(bool)));
+  // Read every scan, so internal RAM, which game mode has to spare; as statics they took it on
+  // every boot, from Wi-Fi and audio.
+  gMarked = static_cast<volatile uint8_t*>(heap_caps_calloc(HEIGHT, 1, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  gSettling = static_cast<uint8_t*>(heap_caps_calloc(HEIGHT, 1, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   gWake = xSemaphoreCreateBinary();
-  if (!gTarget || !gShown || !gDriving || !gCounters || !gFrame || !gLines || !gWake) return false;
+  if (!gTarget || !gShown || !gDriving || !gCounters || !gFrame || !gLines || !gMarked || !gSettling || !gWake)
+    return false;
   std::memset(gFrame, IDLE_WHITE, static_cast<size_t>(WIDTH) * HEIGHT);
   for (int r = 0; r < HEIGHT; ++r) gMarked[r] = gSettling[r] = 0;
 

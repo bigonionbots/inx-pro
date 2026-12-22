@@ -52,7 +52,7 @@ constexpr int kRepeats = 5;
 
 // Waveforms of 1, 4 and 8 phases that drive no pixel and set no per-phase hold time, so each
 // phase is one scan at the panel's natural pace (EPDiy's own NULL waveform holds 1 ms per phase).
-uint8_t gNoDrive[kMaxPhases][16][4];
+EXT_RAM_BSS_ATTR uint8_t gNoDrive[kMaxPhases][16][4];  // PSRAM: only the test uses it
 const EpdWaveformTempInterval kIntervals[] = {{-100, 100}};
 
 struct TestWaveform {

@@ -21,10 +21,11 @@
 /* Internal RAM when there is room (fastest), else PSRAM: the Metalio often has under 48 KB of
  * internal RAM free, and a slower game beats one that will not start. */
 static void* gbs_fast_alloc(const size_t n) {
-  void* p = heap_caps_calloc(1, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  /* 32-byte aligned, as the screen buffer was when it was a static. */
+  void* p = heap_caps_aligned_calloc(32, 1, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (p) return p;
   playdate->system->logToConsole("%u bytes in PSRAM (internal RAM short)", (unsigned)n);
-  return heap_caps_calloc(1, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return heap_caps_aligned_calloc(32, 1, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 #define GBS_FAST_ALLOC(n) gbs_fast_alloc(n)
 #else
@@ -34,7 +35,19 @@ static void* gbs_fast_alloc(const size_t n) {
 static gb_s* gb;
 static uint8_t* wram;
 static uint8_t* vram;
-static uint8_t lcd[LCD_BUFFER_BYTES] __attribute__((aligned(32)));
+/* The screen and the core's per-pixel tables are allocated at the first gbs_open() and kept, not
+ * reserved as statics: a static would hold internal RAM on every boot, games or not, and the
+ * Metalio's Wi-Fi and audio need it (with them static, joins timed out and the audio chip's I2S
+ * could not start). */
+static uint8_t* lcd;
+
+static bool gbs_alloc_tables(void) {
+  if (!lcd) lcd = GBS_FAST_ALLOC(LCD_BUFFER_BYTES);
+  if (!cgb_bg_usage) cgb_bg_usage = GBS_FAST_ALLOC(sizeof(uint16_t) * 8 * 256);
+  if (!dmg_bg_lut) dmg_bg_lut = GBS_FAST_ALLOC(256);
+  if (!bgp_seg_lut) bgp_seg_lut = GBS_FAST_ALLOC((size_t)BGP_SEG_LUTS * 256);
+  return lcd && cgb_bg_usage && dmg_bg_lut && bgp_seg_lut;
+}
 
 static void on_error(gb_s* g, const enum gb_error_e err, const uint16_t addr) {
   (void)g;
@@ -51,7 +64,7 @@ bool gbs_open(uint8_t* rom, const size_t rom_size, const bool sound) {
   gb = GBS_FAST_ALLOC(sizeof(gb_s));
   wram = GBS_FAST_ALLOC(WRAM_SIZE_CGB);
   vram = GBS_FAST_ALLOC(VRAM_SIZE_CGB);
-  if (!gb || !wram || !vram) {
+  if (!gb || !wram || !vram || !gbs_alloc_tables()) {
     playdate->system->logToConsole("out of memory");
     gbs_close();
     return false;

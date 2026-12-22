@@ -10,6 +10,7 @@
 #include <Arduino.h>
 #include <GfxRenderer.h>
 #include <SDCardManager.h>
+#include <esp_attr.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 
@@ -80,7 +81,7 @@ bool inBox(const Box& b, const int x, const int y, const int slack = 0) {
 }
 
 /** 16 output pixels (MSB first, 1 = ink) for one LCD byte (4 Game Boy pixels), per dither row. */
-uint16_t pixelLut[2][256];
+EXT_RAM_BSS_ATTR uint16_t pixelLut[2][256];  // PSRAM: a static in internal RAM is held on every boot
 
 void buildLut() {
   constexpr int kBayer[2][2] = {{0, 2}, {3, 1}};

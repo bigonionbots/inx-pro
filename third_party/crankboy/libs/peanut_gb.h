@@ -58,6 +58,17 @@ extern uint16_t cgb_thresh_delta;
 #include <string.h> /* Required for memset */
 #include <time.h>   /* Required for tm struct */
 
+/* Inx: buffers that only a running game uses, kept out of internal RAM (PSRAM on the device) so
+ * that a normal boot keeps that RAM for Wi-Fi and audio. */
+#ifndef PGB_COLD_BSS
+#ifdef ARDUINO
+#include <esp_attr.h>
+#define PGB_COLD_BSS EXT_RAM_BSS_ATTR
+#else
+#define PGB_COLD_BSS
+#endif
+#endif
+
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
@@ -1713,7 +1724,7 @@ typedef struct
 #define PGB_HLE_TABLE_SIZE 64
 #define PGB_HLE_TABLE_MASK (PGB_HLE_TABLE_SIZE - 1)
 
-static hle_slot_t pgb_hle_table[PGB_HLE_TABLE_SIZE];
+PGB_COLD_BSS static hle_slot_t pgb_hle_table[PGB_HLE_TABLE_SIZE];
 
 /* Simulator-only diagnostics for cache validation: always on in sim
  * builds (host cost is noise), nothing emitted on device. Periodic
@@ -6941,7 +6952,7 @@ __section__(".rare") enum gb_init_error_e gb_init(
 
     __gb_init_memory_pointers(gb);
 
-    static gb_breakpoint breakpoints[MAX_BREAKPOINTS];
+    PGB_COLD_BSS static gb_breakpoint breakpoints[MAX_BREAKPOINTS];
     memset(breakpoints, 0xFF, sizeof(breakpoints));
     gb->breakpoints = breakpoints;
 
