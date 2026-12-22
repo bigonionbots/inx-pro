@@ -82,7 +82,9 @@ constexpr float kReaderFontDpi = 150.0f;
  * lightens edge pixels (thinner strokes), below 1 darkens them (heavier). Step 2 is the identity.
  */
 const uint8_t* textWeightCurve(const uint8_t weight) {
-  static constexpr float kGamma[TextWeight::kCount] = {2.0f, 1.45f, 1.0f, 0.6f, 0.45f};
+  // Tuned on the panel's black-and-white text, where only coverage crossing the ink threshold
+  // shows: Bold darkens edges hard (no spread), Boldest adds the one-pixel spread on top.
+  static constexpr float kGamma[TextWeight::kCount] = {4.0f, 2.2f, 1.0f, 0.25f, 0.6f};
   static uint8_t curves[TextWeight::kCount][256];
   static bool built[TextWeight::kCount] = {};
   if (weight >= TextWeight::kCount || weight == TextWeight::kStandard) return nullptr;
