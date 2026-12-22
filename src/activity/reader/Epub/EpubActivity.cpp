@@ -2134,6 +2134,9 @@ void EpubActivity::loop() {
     const bool inheritedSettingsChanged = syncSettingsFromGlobalIfNeeded();
     const bool drawerDisplayChanged = hasSettingsDrawerSnapshot_ &&
                                       settingsDrawerSnapshot_.darkMode != bookSettings.darkMode;
+    // The font weight is drawn, not laid out: the page saved under the drawer is stale, the layout isn't.
+    const bool textWeightChanged = hasSettingsDrawerSnapshot_ &&
+                                   settingsDrawerSnapshot_.textWeight != bookSettings.textWeight;
     const bool layoutNeedsRebuild = inheritedSettingsChanged || drawerDisplayChanged ||
                                     statusBarLayout_.changedSinceApplied(bookSettings) ||
                                     (settingsDrawer && settingsDrawer->shouldUpdate()) ||
@@ -2149,6 +2152,16 @@ void EpubActivity::loop() {
       if (settingsDrawer) {
         settingsDrawer->clearUpdateFlag();
       }
+    } else if (textWeightChanged) {
+      if (settingsDrawer) {
+        settingsDrawer->hide();
+        settingsDrawer->discardStoredFrame();
+      }
+      settingsDrawerVisible = false;
+      setupOrientation();
+      bookLayoutAppliedOrientation_ = bookSettings.orientation;
+      settingsDrawerSnapshot_.textWeight = bookSettings.textWeight;
+      renderScreen(true);
     } else {
       setupOrientation();
       bookLayoutAppliedOrientation_ = bookSettings.orientation;
