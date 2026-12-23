@@ -63,6 +63,34 @@ void inx_gamepad_name(char* out, size_t size);
 /** Forgets every bonded gamepad (from any task). */
 void inx_gamepad_forget_all(void);
 
+/** Most controllers inx_gamepad_set_allowed() takes. */
+#define INX_PAD_MAX_ALLOWED 4
+
+/**
+ * Only these controllers (Bluetooth addresses) may connect; none (count 0) lets any gamepad in
+ * pairing mode connect. Call from any task, before or after inx_gamepad_start().
+ */
+void inx_gamepad_set_allowed(const uint8_t (*addresses)[6], size_t count);
+
+/** A controller seen in pairing mode while choosing. */
+typedef struct {
+  uint8_t address[6];
+  char name[40];
+  uint16_t device_class;  ///< Bluetooth class of device (0x2504 joystick, 0x2508 gamepad)
+} inx_pad_found_t;
+
+/**
+ * Choosing: while on, gamepads in pairing mode are listed (inx_gamepad_found) and not connected,
+ * and the search runs even with a pad connected. Turning it on clears the list.
+ */
+void inx_gamepad_choose(bool on);
+
+/** Copies up to max controllers found while choosing; returns how many there are. */
+size_t inx_gamepad_found(inx_pad_found_t* out, size_t max);
+
+/** Address of the connected gamepad (or the last one); false if none has connected. */
+bool inx_gamepad_address(uint8_t out[6]);
+
 #ifdef __cplusplus
 }
 #endif

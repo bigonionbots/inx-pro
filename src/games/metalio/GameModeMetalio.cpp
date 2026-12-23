@@ -22,6 +22,9 @@
 #include <cstring>
 #include <string>
 
+#include "GameMenu.h"
+#include "GameModeSettings.h"
+#include "GameScreen.h"
 #include "ScanVideo.h"
 #include "games/GameBoyControls.h"
 #include "games/gb/GbSession.h"
@@ -41,9 +44,6 @@ struct LaunchRecord {
   char path[256];
 };
 RTC_NOINIT_ATTR LaunchRecord gLaunch;
-/** The last layout chosen with Rotate, kept across game launches (until power is lost). */
-constexpr uint32_t kLandscapeMagic = 0x1A4D5CA9u;
-RTC_NOINIT_ATTR uint32_t gLandscapeChoice;
 
 /** Scans per colour change. More gives deeper black and white, fewer gives quicker motion. */
 constexpr int kPasses = 5;
@@ -60,10 +60,10 @@ constexpr uint32_t kPaceStepMs = 50;
 constexpr int kRestUpMs = 3;
 constexpr int kRestMaxMs = 60;
 
-// Two layouts, switched with Rotate. Portrait (touch controls), as the normal UI draws it: screen
-// x maps to panel row 683 - x, screen y to panel column y. Landscape (for a Bluetooth gamepad): the
-// panel's own frame (the normal UI's LandscapeCounterClockwise), screen x = panel column, y = panel
-// row, the frame centred and only Exit, Clean and Rotate on screen.
+// Two layouts: the menu's starting orientation, switched in a game with Rotate. Portrait (touch controls), as the
+// normal UI draws it: screen x maps to panel row 683 - x, screen y to panel column y. Landscape (for a Bluetooth
+// gamepad): the panel's own frame (the normal UI's LandscapeCounterClockwise), screen x = panel column, y = panel row,
+// the frame centred and only Exit, Clean and Rotate on screen.
 bool gLandscape = false;
 int gScreenW = ScanVideo::HEIGHT;  // 684 in portrait, 1216 in landscape
 int gScreenH = ScanVideo::WIDTH;   // 1216 in portrait, 684 in landscape
@@ -81,33 +81,17 @@ constexpr uint32_t kLandInputMs = 50;
 
 Box exitButton() { return gLandscape ? kLandExit : buttonExit(gScreenW); }
 Box cleanButton() { return gLandscape ? kLandClean : buttonClean(gScreenW); }
-Box rotateButton() {
-  return gLandscape ? kLandRotate : Box{gScreenW - 3 * BUTTON_W - 32, 8, BUTTON_W, BAR_H - 16};
-}
+Box rotateButton() { return gLandscape ? kLandRotate : Box{gScreenW - 3 * BUTTON_W - 32, 8, BUTTON_W, BAR_H - 16}; }
 
 // ---------------------------------------------------------------------------------------------
-// Drawing into ScanVideo::target() in screen coordinates.
+// Drawing into ScanVideo::target() in screen coordinates (GameScreen.h).
 
-void setPixel(const int x, const int y, const bool black = true) {
-  if (x < 0 || x >= gScreenW || y < 0 || y >= gScreenH) return;
-  const int row = gLandscape ? y : ScanVideo::HEIGHT - 1 - x;
-  const int column = gLandscape ? x : y;
-  uint8_t* byte = ScanVideo::target() + static_cast<size_t>(row) * ScanVideo::ROW_BYTES + column / 8;
-  const uint8_t bit = static_cast<uint8_t>(0x80u >> (column % 8));
-  *byte = black ? (*byte | bit) : (*byte & static_cast<uint8_t>(~bit));
-}
-
+void setPixel(const int x, const int y, const bool black = true) { GameScreen::setPixel(x, y, black); }
 void fillRect(const int x, const int y, const int w, const int h, const bool black = true) {
-  for (int i = x; i < x + w; ++i) {
-    for (int j = y; j < y + h; ++j) setPixel(i, j, black);
-  }
+  GameScreen::fillRect(x, y, w, h, black);
 }
-
 void frameRect(const int x, const int y, const int w, const int h, const int t = 3) {
-  fillRect(x, y, w, t);
-  fillRect(x, y + h - t, w, t);
-  fillRect(x, y, t, h);
-  fillRect(x + w - t, y, t, h);
+  GameScreen::frameRect(x, y, w, h, t);
 }
 
 void ring(const int cx, const int cy, const int r, const int t = 3) {
@@ -125,61 +109,37 @@ void arrow(const int cx, const int cy, const int size, const int dir) {
     const int half = i / 2;
     for (int j = -half; j <= half; ++j) {
       switch (dir) {
-        case 0: setPixel(cx + j, cy - size / 2 + i); break;  // up
-        case 1: setPixel(cx + j, cy + size / 2 - i); break;  // down
-        case 2: setPixel(cx - size / 2 + i, cy + j); break;  // left
-        default: setPixel(cx + size / 2 - i, cy + j); break;  // right
+        case 0:
+          setPixel(cx + j, cy - size / 2 + i);
+          break;  // up
+        case 1:
+          setPixel(cx + j, cy + size / 2 - i);
+          break;  // down
+        case 2:
+          setPixel(cx - size / 2 + i, cy + j);
+          break;  // left
+        default:
+          setPixel(cx + size / 2 - i, cy + j);
+          break;  // right
       }
     }
   }
 }
 
-// A 5x7 font with only the letters the screen uses (rows top to bottom, bit 4 = left column).
-struct Glyph {
-  char c;
-  uint8_t rows[7];
-};
-constexpr Glyph kFont[] = {
-    {'A', {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}}, {'B', {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E}},
-    {'C', {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}}, {'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}},
-    {'I', {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}}, {'L', {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}},
-    {'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}}, {'N', {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}},
-    {'O', {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}}, {'R', {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}},
-    {'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}}, {'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
-    {'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}},
-};
-
-int textWidth(const char* s, const int scale) { return static_cast<int>(std::strlen(s)) * 6 * scale - scale; }
-
-void text(int x, const int y, const char* s, const int scale) {
-  for (; *s; ++s, x += 6 * scale) {
-    const Glyph* g = nullptr;
-    for (const Glyph& candidate : kFont) {
-      if (candidate.c == *s) g = &candidate;
-    }
-    if (!g) continue;
-    for (int row = 0; row < 7; ++row) {
-      for (int col = 0; col < 5; ++col) {
-        if (g->rows[row] & (0x10 >> col)) fillRect(x + col * scale, y + row * scale, scale, scale);
-      }
-    }
-  }
-}
-
-void textCentered(const int cx, const int cy, const char* s, const int scale) {
-  text(cx - textWidth(s, scale) / 2, cy - 7 * scale / 2, s, scale);
+void textCentered(const int cx, const int cy, const char* s, const GameScreen::Font font) {
+  GameScreen::textCentered(font, cx, cy, s);
 }
 
 void drawControls() {
   const Box exit = exitButton();
   frameRect(exit.x, exit.y, exit.w, exit.h);
-  textCentered(exit.x + exit.w / 2, exit.y + exit.h / 2, "EXIT", 4);
+  textCentered(exit.x + exit.w / 2, exit.y + exit.h / 2, "Menu", GameScreen::Font::Small);
   const Box clean = cleanButton();
   frameRect(clean.x, clean.y, clean.w, clean.h);
-  textCentered(clean.x + clean.w / 2, clean.y + clean.h / 2, "CLEAN", 3);
+  textCentered(clean.x + clean.w / 2, clean.y + clean.h / 2, "Clean", GameScreen::Font::Small);
   const Box rotate = rotateButton();
   frameRect(rotate.x, rotate.y, rotate.w, rotate.h);
-  textCentered(rotate.x + rotate.w / 2, rotate.y + rotate.h / 2, "ROTATE", 3);
+  textCentered(rotate.x + rotate.w / 2, rotate.y + rotate.h / 2, "Rotate", GameScreen::Font::Small);
 
   if (gLandscape) {  // a gamepad has the controls
     frameRect(kLandLcdX - 4, kLandLcdY - 4, LCD_W + 8, LCD_H + 8, 2);
@@ -198,16 +158,16 @@ void drawControls() {
 
   const Round a = buttonA(gScreenW, gScreenH);
   ring(a.cx, a.cy, a.r);
-  textCentered(a.cx, a.cy, "A", 5);
+  textCentered(a.cx, a.cy, "A", GameScreen::Font::Large);
   const Round b = buttonB(gScreenW, gScreenH);
   ring(b.cx, b.cy, b.r);
-  textCentered(b.cx, b.cy, "B", 5);
+  textCentered(b.cx, b.cy, "B", GameScreen::Font::Large);
   const Box select = buttonSelect(gScreenW, gScreenH);
   frameRect(select.x, select.y, select.w, select.h);
-  textCentered(select.x + select.w / 2, select.y + select.h / 2, "SELECT", 3);
+  textCentered(select.x + select.w / 2, select.y + select.h / 2, "Select", GameScreen::Font::Small);
   const Box start = buttonStart(gScreenW, gScreenH);
   frameRect(start.x, start.y, start.w, start.h);
-  textCentered(start.x + start.w / 2, start.y + start.h / 2, "START", 3);
+  textCentered(start.x + start.w / 2, start.y + start.h / 2, "Start", GameScreen::Font::Small);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -402,6 +362,7 @@ uint8_t padButtons(const uint32_t pad) {
 /** Redraws the screen for a layout. */
 void setLayout(const bool landscape) {
   gLandscape = landscape;
+  GameScreen::setLandscape(landscape);
   gScreenW = landscape ? ScanVideo::WIDTH : ScanVideo::HEIGHT;
   gScreenH = landscape ? ScanVideo::HEIGHT : ScanVideo::WIDTH;
   std::memset(ScanVideo::target(), 0, static_cast<size_t>(ScanVideo::ROW_BYTES) * ScanVideo::HEIGHT);
@@ -447,27 +408,27 @@ void startGamepad() {
 bool pending() { return gLaunch.magic == kMagic; }
 
 void launch(const char* romPath) {
-  std::snprintf(gLaunch.path, sizeof(gLaunch.path), "%s", romPath);
+  std::snprintf(gLaunch.path, sizeof(gLaunch.path), "%s", romPath ? romPath : "");
   gLaunch.magic = kMagic;
   esp_restart();
 }
 
-void run() {
-  gLaunch.magic = 0;  // a crash from here on boots back into the normal UI
-  const std::string romPath(gLaunch.path, strnlen(gLaunch.path, sizeof(gLaunch.path)));
+namespace {
+
+/** Plays one game until Menu, the power button or the pad's Home; then saves and closes it. */
+void play(const std::string& romPath) {
   INX_SERIAL.printf("[GAMEMODE] %s\n", romPath.c_str());
-
-  ScanVideo::panelUp();
-  if (!ScanVideo::begin(kPasses)) leave("no memory for the scan buffers");
-  startGamepad();
-
-  // Bluetooth needs a few KB more as a pad connects and while it reports: past that, the core's
-  // buffers go to PSRAM (slower) rather than leave the controller short.
-  if (inx_gamepad_state() != INX_PAD_STATE_OFF) gbs_set_internal_reserve(kBluetoothReserve);
   size_t romSize = 0;
   uint8_t* rom = loadRom(romPath.c_str(), &romSize);
-  if (!rom) leave("could not read the ROM");
-  if (!gbs_open(rom, romSize, false)) leave("the core rejected the ROM");
+  if (!rom) {
+    INX_SERIAL.printf("[GAMEMODE] could not read the ROM\n");
+    return;
+  }
+  if (!gbs_open(rom, romSize, false)) {
+    INX_SERIAL.printf("[GAMEMODE] the core rejected the ROM\n");
+    free(rom);
+    return;
+  }
   const std::string save = savePathFor(romPath);
   loadSave(save);
   INX_SERIAL.printf("[GAMEMODE] %s, %u KB, %d scans per change, internal RAM free %u (largest %u)\n",
@@ -475,8 +436,8 @@ void run() {
                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
                     static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
 
-  buildNibbles();
-  setLayout(gLandscapeChoice == kLandscapeMagic);
+  setLayout(GameModeSettings::startLandscape());
+  ScanVideo::clean();  // from the menu: a full clearing refresh
 
   bool cartWritten = false;
   uint32_t lastCartWrite = 0;
@@ -512,7 +473,6 @@ void run() {
         if (inBox(exitButton(), tx, ty, 12)) break;
         if (inBox(cleanButton(), tx, ty, 12)) ScanVideo::clean();
         if (inBox(rotateButton(), tx, ty, 12)) {
-          gLandscapeChoice = gLandscape ? 0 : kLandscapeMagic;
           INX_SERIAL.printf("[GAMEMODE] rotate: %s\n", gLandscape ? "portrait" : "landscape");
           setLayout(!gLandscape);
           drawFrame(gbs_lcd());
@@ -580,16 +540,17 @@ void run() {
     if (elapsed >= kStatsMs) {
       const uint32_t scans = ScanVideo::scans() - statsScans;
       const uint64_t prepareUs = ScanVideo::prepareUs() - statsPrepareUs;
-      INX_SERIAL.printf("[GAMEMODE] emu %lu fps (%lu.%lu ms/frame), scans %lu/s (prepare %lu.%lu ms each), rest %d..%d ms, "
-                        "%s, input %lu x %lu us\n",
-                        static_cast<unsigned long>(statsFrames * 1000 / elapsed),
-                        static_cast<unsigned long>(statsFrames ? statsEmuUs / statsFrames / 1000 : 0),
-                        static_cast<unsigned long>(statsFrames ? statsEmuUs / statsFrames / 100 % 10 : 0),
-                        static_cast<unsigned long>(scans * 1000 / elapsed),
-                        static_cast<unsigned long>(scans ? prepareUs / scans / 1000 : 0),
-                        static_cast<unsigned long>(scans ? prepareUs / scans / 100 % 10 : 0), restMin, restMax,
-                        gLandscape ? "landscape" : "portrait", static_cast<unsigned long>(statsInputs),
-                        static_cast<unsigned long>(statsInputs ? statsInputUs / statsInputs : 0));
+      INX_SERIAL.printf(
+          "[GAMEMODE] emu %lu fps (%lu.%lu ms/frame), scans %lu/s (prepare %lu.%lu ms each), rest %d..%d ms, "
+          "%s, input %lu x %lu us\n",
+          static_cast<unsigned long>(statsFrames * 1000 / elapsed),
+          static_cast<unsigned long>(statsFrames ? statsEmuUs / statsFrames / 1000 : 0),
+          static_cast<unsigned long>(statsFrames ? statsEmuUs / statsFrames / 100 % 10 : 0),
+          static_cast<unsigned long>(scans * 1000 / elapsed),
+          static_cast<unsigned long>(scans ? prepareUs / scans / 1000 : 0),
+          static_cast<unsigned long>(scans ? prepareUs / scans / 100 % 10 : 0), restMin, restMax,
+          gLandscape ? "landscape" : "portrait", static_cast<unsigned long>(statsInputs),
+          static_cast<unsigned long>(statsInputs ? statsInputUs / statsInputs : 0));
       restMin = 1000;
       restMax = 0;
       statsStart = millis();
@@ -608,7 +569,35 @@ void run() {
 
   if (cartWritten) writeSave(save);
   gbs_close();
-  leave("exit");
+  free(rom);
+  INX_SERIAL.printf("[GAMEMODE] back to the menu\n");
+}
+
+}  // namespace
+
+void run() {
+  gLaunch.magic = 0;  // a crash from here on boots back into the normal UI
+  std::string romPath(gLaunch.path, strnlen(gLaunch.path, sizeof(gLaunch.path)));
+  INX_SERIAL.printf("[GAMEMODE] start%s%s\n", romPath.empty() ? "" : ": ", romPath.c_str());
+
+  ScanVideo::panelUp();
+  if (!ScanVideo::begin(kPasses)) leave("no memory for the scan buffers");
+  GameModeSettings::load();
+  GameModeSettings::applyToGamepad();
+  GameScreen::setLandscape(GameModeSettings::startLandscape());
+  startGamepad();
+  // Bluetooth needs a few KB more as a pad connects and while it reports: past that, the core's
+  // buffers go to PSRAM (slower) rather than leave the controller short.
+  if (inx_gamepad_state() != INX_PAD_STATE_OFF) gbs_set_internal_reserve(kBluetoothReserve);
+  buildNibbles();
+
+  for (;;) {
+    if (romPath.empty()) romPath = GameMenu::run();
+    if (romPath.empty()) leave("exit to the reader");
+    play(romPath);
+    romPath.clear();
+    ScanVideo::clean();  // back to the menu: a full clearing refresh
+  }
 }
 
 }  // namespace GameModeMetalio

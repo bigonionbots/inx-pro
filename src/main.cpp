@@ -543,7 +543,11 @@ void onGoToGames() {
 #if INX_HAS_GAMES
 /** Games -> Game Boy: the ROMs in /Games; back returns to Games. */
 void onGoToGameBoy() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  GameModeMetalio::launch();  // restarts into game mode, which has its own menu and game chooser
+#else
   switchTo<GameBoyActivity>(render, input, [] { onGoToGames(); });
+#endif
 }
 #endif
 

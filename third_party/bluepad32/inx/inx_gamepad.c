@@ -21,6 +21,46 @@ static atomic_uint s_buttons;
 static atomic_uint s_reports;
 static atomic_bool s_started;
 static char s_name[48];  // written on the BTstack task, read by others: a short tear is harmless
+static uint8_t s_address[6];
+static atomic_bool s_have_address;
+
+// Allowed controllers: written by any task with the count at 0 first, read on the BTstack task.
+static uint8_t s_allowed[INX_PAD_MAX_ALLOWED][6];
+static atomic_uint s_allowed_count;
+
+// Choosing: the BTstack task appends (entry first, then the count), others read.
+#define INX_PAD_MAX_FOUND 8
+static atomic_bool s_choosing;
+static inx_pad_found_t s_found[INX_PAD_MAX_FOUND];
+static atomic_uint s_found_count;
+static bd_addr_t s_last_ignored;
+
+static bool pad_allowed(const bd_addr_t addr) {
+  const unsigned count = atomic_load(&s_allowed_count);
+  if (count == 0) return true;
+  for (unsigned i = 0; i < count && i < INX_PAD_MAX_ALLOWED; ++i) {
+    if (memcmp(s_allowed[i], addr, 6) == 0) return true;
+  }
+  return false;
+}
+
+/** Choosing: adds a controller to the found list, or fills in its name. */
+static void pad_note_found(const bd_addr_t addr, const char* name, const uint16_t cod) {
+  const unsigned count = atomic_load(&s_found_count);
+  for (unsigned i = 0; i < count; ++i) {
+    if (memcmp(s_found[i].address, addr, 6) != 0) continue;
+    if (s_found[i].name[0] == 0 && name && name[0]) strncpy(s_found[i].name, name, sizeof(s_found[i].name) - 1);
+    return;
+  }
+  if (count >= INX_PAD_MAX_FOUND) return;
+  inx_pad_found_t* entry = &s_found[count];
+  memset(entry, 0, sizeof(*entry));
+  memcpy(entry->address, addr, 6);
+  if (name) strncpy(entry->name, name, sizeof(entry->name) - 1);
+  entry->device_class = cod;
+  atomic_store(&s_found_count, count + 1);
+  printf("[inx pad] choosing: found %s '%s' (class 0x%04x)\n", bd_addr_to_str(addr), name ? name : "", cod);
+}
 
 /** Analog sticks run -512..511; past this they count as the d-pad. */
 #define INX_STICK_THRESHOLD 192
@@ -75,6 +115,17 @@ static uni_error_t pad_on_device_discovered(bd_addr_t addr, const char* name, ui
     printf("[inx pad] ignoring keyboard\n");
     return UNI_ERROR_IGNORE_DEVICE;
   }
+  if (atomic_load(&s_choosing)) {
+    pad_note_found(addr, name, cod);
+    return UNI_ERROR_IGNORE_DEVICE;
+  }
+  if (!pad_allowed(addr)) {
+    if (memcmp(s_last_ignored, addr, 6) != 0) {
+      memcpy(s_last_ignored, addr, 6);
+      printf("[inx pad] ignoring %s '%s': not a chosen controller\n", bd_addr_to_str(addr), name ? name : "");
+    }
+    return UNI_ERROR_IGNORE_DEVICE;
+  }
   printf("[inx pad] found %s '%s' (class 0x%04x)\n", bd_addr_to_str(addr), name ? name : "", cod);
   pause_search();
   return UNI_ERROR_SUCCESS;
@@ -92,12 +143,18 @@ static void pad_on_device_disconnected(uni_hid_device_t* d) {
 }
 
 static uni_error_t pad_on_device_ready(uni_hid_device_t* d) {
+  if (!pad_allowed(d->conn.btaddr)) {  // one that connected to us by itself
+    printf("[inx pad] refusing %s '%s': not a chosen controller\n", bd_addr_to_str(d->conn.btaddr), d->name);
+    return UNI_ERROR_IGNORE_DEVICE;
+  }
+  memcpy(s_address, d->conn.btaddr, 6);
+  atomic_store(&s_have_address, true);
   strncpy(s_name, d->name, sizeof(s_name) - 1);
   s_name[sizeof(s_name) - 1] = 0;
   printf("[inx pad] ready '%s' (type %d)\n", d->name, d->controller_type);
   atomic_store(&s_state, INX_PAD_STATE_CONNECTED);
   // One gamepad is enough; stop inquiry so it does not take radio time from the reports.
-  uni_bt_stop_scanning_unsafe();
+  if (!atomic_load(&s_choosing)) uni_bt_stop_scanning_unsafe();
   return UNI_ERROR_SUCCESS;
 }
 
@@ -188,6 +245,38 @@ void inx_gamepad_name(char* out, size_t size) {
   if (!out || size == 0) return;
   strncpy(out, s_name, size - 1);
   out[size - 1] = 0;
+}
+
+void inx_gamepad_set_allowed(const uint8_t (*addresses)[6], size_t count) {
+  if (count > INX_PAD_MAX_ALLOWED) count = INX_PAD_MAX_ALLOWED;
+  atomic_store(&s_allowed_count, 0);
+  for (size_t i = 0; i < count; ++i) memcpy(s_allowed[i], addresses[i], 6);
+  memset(s_last_ignored, 0, sizeof(s_last_ignored));
+  atomic_store(&s_allowed_count, (unsigned)count);
+}
+
+void inx_gamepad_choose(bool on) {
+  if (on) atomic_store(&s_found_count, 0);
+  atomic_store(&s_choosing, on);
+  if (atomic_load(&s_state) == INX_PAD_STATE_OFF) return;
+  // With a pad connected the search was stopped; choosing needs it (the BTstack task runs it).
+  if (on) {
+    uni_bt_start_scanning_and_autoconnect_safe();
+  } else if (atomic_load(&s_state) == INX_PAD_STATE_CONNECTED) {
+    uni_bt_stop_scanning_safe();
+  }
+}
+
+size_t inx_gamepad_found(inx_pad_found_t* out, size_t max) {
+  const unsigned count = atomic_load(&s_found_count);
+  for (unsigned i = 0; i < count && i < max; ++i) out[i] = s_found[i];
+  return count;
+}
+
+bool inx_gamepad_address(uint8_t out[6]) {
+  if (!atomic_load(&s_have_address)) return false;
+  memcpy(out, s_address, 6);
+  return true;
 }
 
 void inx_gamepad_forget_all(void) {
