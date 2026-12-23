@@ -77,6 +77,7 @@ void metalioWifiPreinit();
 #if INX_HAS_GAMES
 #include "games/GameBoyActivity.h"
 #include "games/PanelScanTest.h"
+#include "games/metalio/ControllerTest.h"
 #include "games/metalio/GameModeMetalio.h"
 #endif
 #include "activity/settings/PuzzleActivity.h"
@@ -905,6 +906,11 @@ void setup() {
 #endif
   setupDisplayAndFonts();
   MARK_BOOT_RAM("display+fonts");
+#if INX_HAS_GAMES && FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The controller experiment needs the display, and the internal RAM Wi-Fi and audio take below.
+  if (ControllerTest::pending()) ControllerTest::run(renderer, gpio);
+  if (sdCardAvailable) ControllerTest::printPreviousResults();
+#endif
 
 #if INX_HAS_AUDIO_MODULE
   // malloc() keeps blocks under 4 KB (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL) in internal RAM. A long

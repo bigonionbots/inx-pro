@@ -21,6 +21,7 @@
 
 #include "activity/page/SubPage.h"
 #include "games/PanelScanTest.h"
+#include "games/metalio/ControllerTest.h"
 #include "games/metalio/GameModeMetalio.h"
 #include "games/gb/GbSession.h"
 #include "system/Fonts.h"
@@ -191,7 +192,7 @@ void GameBoyActivity::renderList() {
   if (!message.empty()) renderer.text.render(small, 24, footerY - 30, message.c_str());
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   renderer.line.render(20, footerY - 90, screenW - 20, footerY - 90, true);
-  renderer.text.render(small, 24, footerY - 76, "Panel scan test (restarts the device, about 20 s)");
+  renderer.text.render(small, 24, footerY - 76, "Bluetooth controller test (restarts the device, about 1 min)");
 #endif
   mappedInput.mapLabels("\xC2\xAB Back", "Play", "Prev", "Next");
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
@@ -206,7 +207,7 @@ void GameBoyActivity::listLoop() {
     const int x = static_cast<int>(nx * renderer.getScreenWidth());
     const int y = static_cast<int>(ny * renderer.getScreenHeight());
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-    if (y >= footerY - 90 && y < footerY - 40) PanelScanTest::launch();
+    if (y >= footerY - 90 && y < footerY - 40) ControllerTest::launch();
 #endif
     if (y >= footerY && pages > 1) {
       if (x < renderer.getScreenWidth() / 3) page = (page + pages - 1) % pages;
