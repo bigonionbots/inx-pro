@@ -311,7 +311,27 @@ void beginNewSleepImageCycleIfNeeded(const size_t count) {
   APP_STATE.sleepImageShuffleSeed = nextSeed;
 }
 
+/** Logs the sleep image about to be drawn, with its size: a bad wallpaper shows up by name. */
+void logSleepImage(const char* kind, const std::string& path) {
+  FsFile file;
+  if (path.empty() || !SdMan.openFileForRead("SLP", path, file)) {
+    INX_SERIAL.printf("[%lu] [SLEEP] %s: %s (not found)\n", millis(), kind, path.empty() ? "none" : path.c_str());
+    return;
+  }
+  const unsigned long bytes = static_cast<unsigned long>(file.fileSize());
+  file.close();
+  INX_SERIAL.printf("[%lu] [SLEEP] %s: %s, %lu bytes\n", millis(), kind, path.c_str(), bytes);
+}
+
+std::string pickSleepBmpPathUnlogged();
+
 std::string pickSleepBmpPath() {
+  std::string path = pickSleepBmpPathUnlogged();
+  logSleepImage("image", path);
+  return path;
+}
+
+std::string pickSleepBmpPathUnlogged() {
   if (!randomSleepImageEnabled()) {
     return pathForFixedSleepBmp();
   }
@@ -498,13 +518,16 @@ void SleepActivity::renderCustomSleepScreen() const {
           renderer.displayBuffer();
         }
         runSleepImageTwoBitPasses(renderer, imagePath, options);
+        INX_SERIAL.printf("[%lu] [SLEEP] image drawn\n", millis());
         return;
       }
+      INX_SERIAL.printf("[%lu] [SLEEP] image could not be decoded\n", millis());
     }
     FsFile file;
     if (SdMan.openFileForRead("SLP", imagePath, file)) {
       Bitmap bitmap(file);
       if (bitmap.parseHeaders() == BmpReaderError::Ok) {
+        INX_SERIAL.printf("[%lu] [SLEEP] drawing as BMP\n", millis());
         if (SETTINGS.sleepScreenCoverMode == SystemSetting::SLEEP_SCREEN_COVER_MODE::FIT) {
           renderFill(bitmap);
         } else {
@@ -517,6 +540,7 @@ void SleepActivity::renderCustomSleepScreen() const {
     }
   }
 
+  INX_SERIAL.printf("[%lu] [SLEEP] default sleep screen\n", millis());
   renderDefaultSleepScreen();
 }
 
@@ -581,6 +605,7 @@ void SleepActivity::renderCoverSleepScreen() const {
   }
 
   const std::string coverPath = resolveLastReadCoverPathForSleep(APP_STATE.lastRead);
+  logSleepImage("cover", coverPath);
 
   if (!coverPath.empty() && isSleepImagePathRaster(coverPath)) {
     prepareSleepImageBuffer(renderer);
