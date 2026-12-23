@@ -69,6 +69,9 @@ class LocalServer {
   void handlePluginsPage() const;
   void handleFontManagerPage() const;
   void handleLanguageManagerPage() const;
+#if defined(FREEINK_DEVICE_METALIO_EINK4_PLUS)
+  void handleGamesPage() const;  ///< Box art for the game menu, fetched by the browser.
+#endif
   void handleInxFontPackJs() const;
   void handleJsZipMinJs() const;
   void handleQrCreatorLogoJs() const;

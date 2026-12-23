@@ -44,6 +44,9 @@
 #include "html/FilesPageHtml.generated.h"
 #include "html/FilesPageJs.generated.h"
 #include "html/FontManagerPageHtml.generated.h"
+#if defined(FREEINK_DEVICE_METALIO_EINK4_PLUS)
+#include "html/GamesPageHtml.generated.h"
+#endif
 #include "html/LanguageManagerPageHtml.generated.h"
 #include "html/HomePageHtml.generated.h"
 #include "html/InxFontPackJs.generated.h"
@@ -274,6 +277,9 @@ body{background:var(--inx-page)!important;color:var(--inx-ink)!important;font-fa
   } else if (page.indexOf("Inx — Plugins") >= 0 || page.indexOf("Inx - Plugins") >= 0) {
     label = "Plugins";
     active = "/plugins";
+  } else if (page.indexOf("<title>Inx — Games</title>") >= 0) {
+    label = "Games";
+    active = "/games";
   }
 
 
@@ -303,6 +309,9 @@ body{background:var(--inx-page)!important;color:var(--inx-ink)!important;font-fa
     } else if (uri == "/plugins") {
       label = "Plugins";
       active = "/plugins";
+    } else if (uri == "/games") {
+      label = "Games";
+      active = "/games";
     }
   }
 
@@ -340,6 +349,9 @@ body{background:var(--inx-page)!important;color:var(--inx-ink)!important;font-fa
       {"/epub", "<svg viewBox=\"0 0 24 24\"><path d=\"M5 4.5A2.5 2.5 0 0 1 7.5 2H19v17H7.5A2.5 2.5 0 0 1 5 16.5v-12Z\"/><path d=\"M5 16.5A2.5 2.5 0 0 1 7.5 14H19\"/></svg>", "Books"},
       {"/font-manager", "<span class=inx-font-glyph>Aa</span>", "Fonts"},
       {"/language-manager", "<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3c2.3 2.5 3.4 5.5 3.4 9S14.3 18.5 12 21M12 3c-2.3 2.5-3.4 5.5-3.4 9S9.7 18.5 12 21\"/></svg>", "Language"},
+#if defined(FREEINK_DEVICE_METALIO_EINK4_PLUS)
+      {"/games", "<svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"6\" width=\"20\" height=\"12\" rx=\"6\"/><path d=\"M7 10v4M5 12h4\"/><circle cx=\"15.5\" cy=\"13\" r=\".6\"/><circle cx=\"17.5\" cy=\"11\" r=\".6\"/></svg>", "Games"},
+#endif
       {"/settings", "<svg viewBox=\"0 0 24 24\"><path d=\"M19.43 12.98c.04-.32.07-.65.07-.98s-.02-.66-.07-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.37-.31-.6-.22l-2.49 1a7.4 7.4 0 0 0-1.69-.98l-.38-2.65A.51.51 0 0 0 14 2h-4a.51.51 0 0 0-.5.42l-.38 2.65c-.61.25-1.17.58-1.69.98l-2.49-1c-.23-.08-.48 0-.6.22l-2 3.46c-.12.22-.07.49.12.64l2.11 1.65c-.04.32-.07.65-.07.98s.02.66.07.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.12.22.37.31.6.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.04.24.25.42.5.42h4c.25 0 .46-.18.5-.42l.38-2.65c.61-.25 1.17-.58 1.69-.98l2.49 1c.23.08.48 0 .6-.22l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.65Z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/></svg>", "Settings"},
   };
   String rail = "<aside class=inx-rail><a class=inx-brand href=/ aria-label=INX>INX</a>";
@@ -629,6 +641,9 @@ void LocalServer::begin() {
   server->on(UriGlob("/plugin-asset/*"), HTTP_GET, [this] { handlePluginAsset(); });
   server->on(UriGlob("/plugin/*"), HTTP_GET, [this] { handlePluginPage(); });
   server->on("/font-manager", HTTP_GET, [this] { handleFontManagerPage(); });
+#if defined(FREEINK_DEVICE_METALIO_EINK4_PLUS)
+  server->on("/games", HTTP_GET, [this] { handleGamesPage(); });
+#endif
   server->on("/language-manager", HTTP_GET, [this] { handleLanguageManagerPage(); });
   server->on("/js/inx_font_pack.js", HTTP_GET, [this] { handleInxFontPackJs(); });
   server->on("/js/jszip.min.js", HTTP_GET, [this] { handleJsZipMinJs(); });
@@ -1247,6 +1262,12 @@ void LocalServer::handlePluginPage() const {
 void LocalServer::handleFontManagerPage() const {
   server->send(200, "text/html", addLanguageManagerNavLink(FontManagerPageHtml, "/font-manager"));
 }
+
+#if defined(FREEINK_DEVICE_METALIO_EINK4_PLUS)
+void LocalServer::handleGamesPage() const {
+  server->send(200, "text/html", addLanguageManagerNavLink(GamesPageHtml, "/games"));
+}
+#endif
 
 void LocalServer::handleLanguageManagerPage() const {
   server->send(200, "text/html", addLanguageManagerNavLink(LanguageManagerPageHtml, "/language-manager"));

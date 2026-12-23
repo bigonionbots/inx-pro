@@ -8,6 +8,7 @@ This document describes all HTTP and WebSocket endpoints available on the Inx Re
     - [GET `/` - Home Page](#get----home-page)
     - [GET `/files` - File Browser Page](#get-files---file-browser-page)
     - [GET `/settings` - Settings Page](#get-settings---settings-page)
+    - [GET `/games` - Game Box Art (Metalio)](#get-games---game-box-art-metalio)
     - [GET `/api/status` - Device Status](#get-apistatus---device-status)
     - [GET `/api/settings` - Device Settings](#get-apisettings---device-settings)
     - [POST `/api/settings` - Update Device Settings](#post-apisettings---update-device-settings)
@@ -68,6 +69,19 @@ Serves the browser-based device settings interface.
 ```bash
 curl http://xteink.local/settings
 ```
+
+**Response:** HTML page (200 OK)
+
+---
+
+### GET `/games` - Game Box Art (Metalio)
+
+Serves a page that fetches box art for the `.gb`/`.gbc` ROMs in `/Games`. The browser does the
+internet work: it lists `/Games` through `/api/files`, gets the box art names from the
+[libretro thumbnails](https://github.com/libretro-thumbnails) repositories on GitHub (cached in the
+browser for a week), matches each ROM by name (GoodTools and No-Intro tags), downloads the art,
+fits it into 215 x 200 grey on white, and saves it next to the ROM as `<ROM name>.png` through
+`/upload`. The game menu shows these pictures in its grid. Only on the Metalio E-INK4 Plus.
 
 **Response:** HTML page (200 OK)
 

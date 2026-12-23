@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inx — Games</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #fafafa; color: #1a1a1a; font: 15px/1.45 system-ui, sans-serif; }
+    .container { max-width: 980px; margin: 0 auto; padding: 28px 18px; }
+    h1 { margin: 0 0 8px; font-size: 26px; }
+    .lead { margin: 0 0 18px; color: #555; }
+    .card { margin-bottom: 20px; padding: 18px 20px; border: 1px solid #eee; border-radius: 12px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .btn { border: 0; border-radius: 999px; padding: 10px 16px; background: #111; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    .btn.light { padding: 6px 12px; background: #efeff1; color: #222; font-size: 13px; }
+    .btn:disabled { opacity: .5; cursor: default; }
+    .check { display: flex; align-items: center; gap: 6px; color: #333; font-size: 14px; }
+    .status { margin-top: 12px; color: #555; font-size: 14px; min-height: 1.45em; }
+    .status.error { color: #b3261e; }
+    .progress { height: 4px; margin-top: 10px; overflow: hidden; border-radius: 4px; background: #e8e8ed; }
+    .progress div { width: 0; height: 100%; background: #111; transition: width .2s ease; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid #eee; text-align: left; vertical-align: top; font-size: 14px; }
+    th { color: #6e6e73; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+    td.preview { width: 120px; }
+    td.preview canvas { display: block; max-width: 110px; height: auto; border: 1px solid #ddd; background: #fff; }
+    .rom { font-weight: 600; word-break: break-word; }
+    .match { color: #333; word-break: break-word; }
+    .muted { color: #6e6e73; font-size: 13px; }
+    .ok { color: #1b6e2a; }
+    .bad { color: #b3261e; }
+    .row-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .picker { margin-top: 8px; padding: 10px; border: 1px solid #e3e5e7; border-radius: 8px; background: #fafafa; }
+    .picker input[type=search] { width: 100%; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; font: inherit; }
+    .picker ul { max-height: 240px; margin: 8px 0 0; padding: 0; overflow-y: auto; list-style: none; }
+    .picker li button { width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; background: none; color: #222; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+    .picker li button:hover { background: #ececef; }
+    .hidden { display: none; }
+    @media (max-width: 640px) { td.preview { display: none; } th.preview { display: none; } }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>Game box art</h1>
+  <p class="lead">Finds box art for the Game Boy games in <strong>/Games</strong> and saves a picture next to each ROM,
+    named like it, for the game menu's grid. This browser downloads the art from the
+    <a href="https://github.com/libretro-thumbnails" target="_blank" rel="noopener">libretro thumbnails</a> on GitHub,
+    so it needs an internet connection. Only the ROMs' names are used; the ROMs stay on the device.</p>
+
+  <div class="card">
+    <div class="controls">
+      <button class="btn" id="findBtn" type="button">Find box art</button>
+      <button class="btn" id="saveBtn" type="button" disabled>Save found pictures</button>
+      <label class="check"><input id="replace" type="checkbox"> Replace pictures that are already there</label>
+    </div>
+    <div class="progress hidden" id="progress"><div id="progressFill"></div></div>
+    <div class="status" id="status">Reading /Games…</div>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead><tr><th>Game</th><th>Box art</th><th class="preview">Preview</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var ROM_DIR = '/Games';
+  var REPOS = { gb: 'Nintendo_-_Game_Boy', gbc: 'Nintendo_-_Game_Boy_Color' };
+  var REPO_LABEL = { gb: 'Game Boy', gbc: 'Game Boy Color' };
+  var BOX_W = 215, BOX_H = 200; // The game menu's grid boxes (196x200 portrait, 215x196 landscape).
+  var PICTURE_EXTS = ['png', 'jpg', 'jpeg', 'bmp'];
+  var CACHE_MS = 7 * 24 * 3600 * 1000;
+
+  var rowsEl = document.getElementById('rows');
+  var statusEl = document.getElementById('status');
+  var findBtn = document.getElementById('findBtn');
+  var saveBtn = document.getElementById('saveBtn');
+  var replaceBox = document.getElementById('replace');
+  var progress = document.getElementById('progress');
+  var progressFill = document.getElementById('progressFill');
+
+  var games = [];
+  var catalogs = {}; // system -> { names: [...], byTitle: { key: [names] } }
+  var busy = false;
+
+  function setStatus(text, error) {
+    statusEl.textContent = text;
+    statusEl.className = 'status' + (error ? ' error' : '');
+  }
+  function setProgress(done, total) {
+    progress.classList.toggle('hidden', !total);
+    progressFill.style.width = total ? Math.round(100 * done / total) + '%' : '0';
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  // ---- Names -------------------------------------------------------------------------------
+
+  function key(s) { return s.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''); }
+  function title(s) { return s.replace(/\s*[\[(][^\])]*[\])]/g, '').trim(); }
+
+  var GOODTOOLS = {
+    U: ['USA'], E: ['Europe'], J: ['Japan'], W: ['World'], UE: ['USA', 'Europe'], EU: ['Europe', 'USA'],
+    JU: ['Japan', 'USA'], UJ: ['USA', 'Japan'], JE: ['Japan', 'Europe'], JUE: ['Japan', 'USA', 'Europe'],
+    F: ['France'], G: ['Germany'], S: ['Spain'], I: ['Italy'], A: ['Australia'], K: ['Korea'], C: ['China'],
+    Ch: ['China'], NL: ['Netherlands'], Sw: ['Sweden'], B: ['Brazil'], As: ['Asia']
+  };
+  var REGIONS = ['USA', 'Europe', 'Japan', 'World', 'France', 'Germany', 'Spain', 'Italy', 'Australia', 'Korea',
+    'China', 'Canada', 'Brazil', 'Netherlands', 'Sweden', 'Asia', 'Taiwan', 'Hong Kong', 'UK', 'Scandinavia'];
+  var UNWANTED = /^(Beta|Proto|Demo|Sample|Kiosk|Unl|Pirate|Aftermarket|Program|Promo|Test Program)/i;
+
+  /** Regions, revision and flags from a GoodTools or No-Intro style name. */
+  function parse(name) {
+    var info = { regions: [], rev: null, sgb: false, compat: false, unwanted: false };
+    var re = /([\[(])([^\])]*)[\])]/g, m;
+    while ((m = re.exec(name))) {
+      var inner = m[2].trim();
+      if (m[1] === '[') {
+        if (inner === 'S') info.sgb = true;
+        if (inner === 'C') info.compat = true;
+        continue;
+      }
+      if (GOODTOOLS[inner]) { info.regions = info.regions.concat(GOODTOOLS[inner]); continue; }
+      var v = /^V(\d+)\.(\d+)$/i.exec(inner);
+      if (v) { info.rev = parseInt(v[1], 10) === 1 ? String(parseInt(v[2], 10)) : inner; continue; }
+      var r = /^Rev\s+(\w+)$/i.exec(inner);
+      if (r) { info.rev = r[1]; continue; }
+      if (/SGB Enhanced/i.test(inner)) info.sgb = true;
+      if (/GB Compatible/i.test(inner)) info.compat = true;
+      if (UNWANTED.test(inner)) info.unwanted = true;
+      inner.split(/\s*,\s*/).forEach(function (part) { if (REGIONS.indexOf(part) >= 0) info.regions.push(part); });
+    }
+    return info;
+  }
+
+  function score(rom, romName, candidate) {
+    var c = parse(candidate);
+    var s = key(candidate) === key(romName) ? 100 : 0;
+    rom.regions.forEach(function (r) {
+      if (c.regions.indexOf(r) >= 0) s += 3;
+      else if (c.regions.indexOf('World') >= 0) s += 2;
+    });
+    if (!rom.regions.length) {
+      if (c.regions.indexOf('USA') >= 0 || c.regions.indexOf('World') >= 0) s += 2;
+      if (c.regions.indexOf('Europe') >= 0) s += 1;
+    }
+    c.regions.forEach(function (r) { if (r !== 'World' && rom.regions.indexOf(r) < 0) s -= 1; });
+    var romRev = rom.rev === null ? '0' : rom.rev, candRev = c.rev === null ? '0' : c.rev;
+    if (romRev === candRev) s += 2;
+    if (c.unwanted && !rom.unwanted) s -= 6;
+    if (rom.sgb && c.sgb) s += 1;
+    if (rom.compat && c.compat) s += 1;
+    return s;
+  }
+
+  /** Box art names for one ROM, best first, from its own system's catalog, then the other's. */
+  function candidatesFor(game) {
+    var systems = game.system === 'gbc' ? ['gbc', 'gb'] : ['gb', 'gbc'];
+    var t = key(title(game.stem));
+    for (var pass = 0; pass < 2; ++pass) {
+      for (var i = 0; i < systems.length; ++i) {
+        var cat = catalogs[systems[i]];
+        if (!cat) continue;
+        var found;
+        if (pass === 0) {
+          found = cat.byTitle[t] || [];
+        } else {
+          // Looser: one title starts with the other ("Pokemon Red" and "Pokemon - Red Version").
+          found = t.length < 6 ? [] : cat.names.filter(function (n) {
+            var k = key(title(n));
+            return k.length >= 6 && (k.indexOf(t) === 0 || t.indexOf(k) === 0);
+          });
+        }
+        if (found.length) {
+          var rom = parse(game.stem);
+          var list = found.map(function (n) { return { name: n, system: systems[i], score: score(rom, game.stem, n) }; });
+          list.sort(function (a, b) { return b.score - a.score || a.name.length - b.name.length || (a.name < b.name ? -1 : 1); });
+          return { list: list, loose: pass === 1 };
+        }
+      }
+    }
+    return { list: [], loose: false };
+  }
+
+  // ---- Device ------------------------------------------------------------------------------
+
+  function loadGames() {
+    return fetch('/api/files?path=' + encodeURIComponent(ROM_DIR)).then(function (r) {
+      if (!r.ok) throw new Error('could not list ' + ROM_DIR + ' (' + r.status + ')');
+      return r.json();
+    }).then(function (files) {
+      var names = {};
+      files.forEach(function (f) { if (!f.isDirectory) names[f.name.toLowerCase()] = true; });
+      games = files.filter(function (f) { return !f.isDirectory && /\.gbc?$/i.test(f.name); }).map(function (f) {
+        var dot = f.name.lastIndexOf('.');
+        var stem = f.name.slice(0, dot);
+        var has = PICTURE_EXTS.some(function (e) { return names[(stem + '.' + e).toLowerCase()]; });
+        return { file: f.name, stem: stem, system: f.name.slice(dot + 1).toLowerCase(), hasPicture: has,
+                 choice: null, candidates: null, loose: false, state: has ? 'has' : 'none', message: '' };
+      });
+      games.sort(function (a, b) { return a.file.toLowerCase() < b.file.toLowerCase() ? -1 : 1; });
+    });
+  }
+
+  function upload(game, blob) {
+    var form = new FormData();
+    form.append('file', blob, game.stem + '.png');
+    return fetch('/upload?path=' + encodeURIComponent(ROM_DIR), { method: 'POST', body: form }).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error(t || ('upload failed (' + r.status + ')')); });
+    });
+  }
+
+  // ---- GitHub ------------------------------------------------------------------------------
+
+  function github(url) {
+    return fetch(url, { headers: { Accept: 'application/vnd.github+json' } }).then(function (r) {
+      if (r.status === 403 || r.status === 429) {
+        var reset = parseInt(r.headers.get('X-RateLimit-Reset') || '0', 10);
+        var when = reset ? ' Try again after ' + new Date(reset * 1000).toLocaleTimeString() + '.' : '';
+        throw new Error('GitHub allows 60 catalog requests an hour from one address, and that limit was reached.' + when);
+      }
+      if (!r.ok) throw new Error('GitHub answered ' + r.status);
+      return r.json();
+    });
+  }
+
+  function loadCatalog(system) {
+    var repo = REPOS[system];
+    var cacheKey = 'inxBoxart:' + repo;
+    try {
+      var cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+      if (cached && Date.now() - cached.t < CACHE_MS && cached.names && cached.names.length) {
+        return Promise.resolve(cached.names);
+      }
+    } catch (e) { /* no cache */ }
+    var base = 'https://api.github.com/repos/libretro-thumbnails/' + repo + '/git/trees/';
+    return github(base + 'master').then(function (top) {
+      var dir = (top.tree || []).filter(function (t) { return t.path === 'Named_Boxarts'; })[0];
+      if (!dir) throw new Error(repo + ' has no Named_Boxarts folder');
+      return github(base + dir.sha);
+    }).then(function (tree) {
+      if (tree.truncated) throw new Error('GitHub sent a partial list for ' + repo);
+      var names = tree.tree.filter(function (t) { return t.type === 'blob' && /\.png$/i.test(t.path); })
+        .map(function (t) { return t.path.slice(0, -4); });
+      try { localStorage.setItem(cacheKey, JSON.stringify({ t: Date.now(), names: names })); } catch (e) { /* full */ }
+      return names;
+    });
+  }
+
+  function artUrl(choice) {
+    return 'https://raw.githubusercontent.com/libretro-thumbnails/' + REPOS[choice.system] +
+      '/master/Named_Boxarts/' + encodeURIComponent(choice.name) + '.png';
+  }
+
+  // ---- Pictures ----------------------------------------------------------------------------
+
+  /** Grey PNG that fits the game menu's box, flattened onto white; also a 1-bit preview like the device's. */
+  function makePicture(blob) {
+    return createImageBitmap(blob).then(function (image) {
+      var scale = Math.min(BOX_W / image.width, BOX_H / image.height);
+      var w = Math.max(1, Math.round(image.width * scale)), h = Math.max(1, Math.round(image.height * scale));
+      // Halve in steps first, so a large picture shrinks smoothly.
+      var src = image, sw = image.width, sh = image.height;
+      while (sw / 2 >= w * 1.5 && sh / 2 >= h * 1.5) {
+        var half = document.createElement('canvas');
+        half.width = Math.round(sw / 2); half.height = Math.round(sh / 2);
+        var hc = half.getContext('2d');
+        hc.fillStyle = '#fff'; hc.fillRect(0, 0, half.width, half.height);
+        hc.imageSmoothingQuality = 'high';
+        hc.drawImage(src, 0, 0, half.width, half.height);
+        src = half; sw = half.width; sh = half.height;
+      }
+      var canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, 0, 0, w, h);
+      if (image.close) image.close();
+      var data = ctx.getImageData(0, 0, w, h);
+      var px = data.data, grey = new Float32Array(w * h);
+      for (var i = 0; i < w * h; ++i) {
+        var g = Math.round(0.299 * px[4 * i] + 0.587 * px[4 * i + 1] + 0.114 * px[4 * i + 2]);
+        px[4 * i] = px[4 * i + 1] = px[4 * i + 2] = g; px[4 * i + 3] = 255;
+        grey[i] = g;
+      }
+      ctx.putImageData(data, 0, 0);
+      var preview = document.createElement('canvas');
+      preview.width = w; preview.height = h;
+      var pctx = preview.getContext('2d');
+      var pd = pctx.createImageData(w, h);
+      for (var y = 0; y < h; ++y) {
+        for (var x = 0; x < w; ++x) {
+          var j = y * w + x, old = grey[j], v = old < 128 ? 0 : 255, err = old - v;
+          pd.data[4 * j] = pd.data[4 * j + 1] = pd.data[4 * j + 2] = v; pd.data[4 * j + 3] = 255;
+          if (x + 1 < w) grey[j + 1] += err * 7 / 16;
+          if (y + 1 < h) {
+            if (x > 0) grey[j + w - 1] += err * 3 / 16;
+            grey[j + w] += err * 5 / 16;
+            if (x + 1 < w) grey[j + w + 1] += err / 16;
+          }
+        }
+      }
+      pctx.putImageData(pd, 0, 0);
+      return new Promise(function (resolve, reject) {
+        canvas.toBlob(function (png) { png ? resolve({ png: png, preview: preview }) : reject(new Error('could not make the PNG')); }, 'image/png');
+      });
+    });
+  }
+
+  function saveGame(game, sourceBlob) {
+    game.state = 'saving'; game.message = ''; render(game);
+    var source = sourceBlob ? Promise.resolve(sourceBlob) : fetch(artUrl(game.choice)).then(function (r) {
+      if (!r.ok) throw new Error('download failed (' + r.status + ')');
+      return r.blob();
+    });
+    return source.then(makePicture).then(function (pic) {
+      game.preview = pic.preview;
+      return upload(game, pic.png);
+    }).then(function () {
+      game.state = 'saved'; game.hasPicture = true; render(game);
+    }).catch(function (e) {
+      game.state = 'error'; game.message = e.message || String(e); render(game);
+    });
+  }
+
+  // ---- Table -------------------------------------------------------------------------------
+
+  function stateText(game) {
+    switch (game.state) {
+      case 'has': return ['Has a picture', 'ok'];
+      case 'none': return ['No picture yet', 'muted'];
+      case 'found': return [game.hasPicture ? 'Found; has a picture already' : 'Found', ''];
+      case 'missing': return ['No box art found: search for it, or use your own picture', 'bad'];
+      case 'saving': return ['Saving…', 'muted'];
+      case 'saved': return ['Saved', 'ok'];
+      case 'error': return ['Error: ' + game.message, 'bad'];
+    }
+    return ['', ''];
+  }
+
+  function render(game) {
+    var tr = game.tr;
+    if (!tr) { tr = game.tr = el('tr'); rowsEl.appendChild(tr); }
+    tr.textContent = '';
+    var nameTd = el('td');
+    nameTd.appendChild(el('div', 'rom', game.stem));
+    nameTd.appendChild(el('div', 'muted', REPO_LABEL[game.system] || game.system));
+    tr.appendChild(nameTd);
+
+    var matchTd = el('td');
+    if (game.choice) {
+      matchTd.appendChild(el('div', 'match', game.choice.name));
+      var note = REPO_LABEL[game.choice.system] + ' collection';
+      if (game.candidates && game.candidates.length > 1) note += ' · best of ' + game.candidates.length;
+      if (game.loose) note += ' · a close name, check it';
+      matchTd.appendChild(el('div', 'muted', note));
+    }
+    var st = stateText(game);
+    matchTd.appendChild(el('div', st[1], st[0]));
+
+    var actions = el('div', 'row-actions');
+    if (game.candidates !== null) {
+      var change = el('button', 'btn light', game.choice ? 'Change' : 'Search');
+      change.type = 'button';
+      change.onclick = function () { game.picking = !game.picking; render(game); };
+      actions.appendChild(change);
+    }
+    if (game.choice && game.state !== 'saving') {
+      var save = el('button', 'btn light', 'Save');
+      save.type = 'button';
+      save.disabled = busy;
+      save.onclick = function () { saveGame(game); };
+      actions.appendChild(save);
+    }
+    var own = el('label', 'btn light', 'Use my own picture');
+    var file = el('input');
+    file.type = 'file'; file.accept = 'image/*'; file.className = 'hidden';
+    file.onchange = function () { if (file.files[0]) saveGame(game, file.files[0]); };
+    own.appendChild(file);
+    actions.appendChild(own);
+    matchTd.appendChild(actions);
+    if (game.picking) matchTd.appendChild(picker(game));
+    tr.appendChild(matchTd);
+
+    var previewTd = el('td', 'preview');
+    if (game.preview) previewTd.appendChild(game.preview);
+    tr.appendChild(previewTd);
+  }
+
+  function picker(game) {
+    var box = el('div', 'picker');
+    var input = el('input');
+    input.type = 'search';
+    input.placeholder = 'Search the box art names';
+    input.value = game.query !== undefined ? game.query : title(game.stem);
+    var list = el('ul');
+    function fill() {
+      game.query = input.value;
+      list.textContent = '';
+      var words = input.value.split(/\s+/).map(key).filter(Boolean);
+      var shown = 0;
+      var pool = (game.candidates || []).map(function (c) { return c; });
+      ['gb', 'gbc'].forEach(function (system) {
+        if (!catalogs[system]) return;
+        catalogs[system].names.forEach(function (n) { pool.push({ name: n, system: system }); });
+      });
+      var seen = {};
+      for (var i = 0; i < pool.length && shown < 60; ++i) {
+        var c = pool[i], id = c.system + '/' + c.name;
+        if (seen[id]) continue;
+        var k = key(c.name);
+        if (!words.every(function (w) { return k.indexOf(w) >= 0; })) continue;
+        seen[id] = true; ++shown;
+        var li = el('li'), b = el('button', '', c.name + (c.system !== game.system ? '  (' + REPO_LABEL[c.system] + ')' : ''));
+        b.type = 'button';
+        b.onclick = (function (choice) {
+          return function () {
+            game.choice = { name: choice.name, system: choice.system };
+            game.loose = false; game.picking = false; game.state = 'found';
+            render(game); updateSave();
+          };
+        })(c);
+        li.appendChild(b); list.appendChild(li);
+      }
+      if (!shown) list.appendChild(el('li', 'muted', 'Nothing matches.'));
+    }
+    input.oninput = fill;
+    box.appendChild(input); box.appendChild(list);
+    fill();
+    setTimeout(function () { input.focus(); }, 0);
+    return box;
+  }
+
+  function toSave() {
+    return games.filter(function (g) {
+      return g.choice && g.state !== 'saved' && g.state !== 'saving' && (!g.hasPicture || replaceBox.checked);
+    });
+  }
+  function updateSave() {
+    var n = toSave().length;
+    saveBtn.disabled = busy || !n;
+    saveBtn.textContent = n ? 'Save ' + n + ' picture' + (n === 1 ? '' : 's') : 'Save found pictures';
+  }
+
+  // ---- Actions -----------------------------------------------------------------------------
+
+  findBtn.onclick = function () {
+    if (busy) return;
+    busy = true; findBtn.disabled = true; updateSave();
+    setStatus('Getting the box art lists from GitHub…');
+    var systems = ['gb', 'gbc'];
+    Promise.all(systems.map(loadCatalog)).then(function (lists) {
+      systems.forEach(function (system, i) {
+        var byTitle = {};
+        lists[i].forEach(function (n) { var k = key(title(n)); (byTitle[k] = byTitle[k] || []).push(n); });
+        catalogs[system] = { names: lists[i], byTitle: byTitle };
+      });
+      var found = 0;
+      games.forEach(function (g) {
+        var c = candidatesFor(g);
+        g.candidates = c.list; g.loose = c.loose;
+        g.choice = c.list.length ? { name: c.list[0].name, system: c.list[0].system } : null;
+        if (g.state !== 'saved') g.state = g.choice ? 'found' : 'missing';
+        if (g.choice) ++found;
+        render(g);
+      });
+      setStatus('Found box art for ' + found + ' of ' + games.length + ' games. Check the matches, then save.');
+    }).catch(function (e) {
+      setStatus(e.message || String(e), true);
+    }).then(function () {
+      busy = false; findBtn.disabled = false; updateSave();
+      games.forEach(render);
+    });
+  };
+
+  saveBtn.onclick = function () {
+    var list = toSave();
+    if (busy || !list.length) return;
+    busy = true; findBtn.disabled = true; updateSave();
+    var done = 0, failed = 0;
+    setProgress(0, list.length);
+    var chain = Promise.resolve();
+    list.forEach(function (g) {
+      chain = chain.then(function () {
+        setStatus('Saving ' + (done + 1) + ' of ' + list.length + ': ' + g.stem);
+        return saveGame(g);
+      }).then(function () {
+        if (g.state === 'error') ++failed;
+        setProgress(++done, list.length);
+      });
+    });
+    chain.then(function () {
+      busy = false; findBtn.disabled = false; setProgress(0, 0); updateSave();
+      games.forEach(render);
+      setStatus('Saved ' + (done - failed) + ' picture' + (done - failed === 1 ? '' : 's') +
+        (failed ? '; ' + failed + ' failed (see the list)' : '') + '. Open game mode to see them.', failed > 0);
+    });
+  };
+
+  replaceBox.onchange = updateSave;
+
+  loadGames().then(function () {
+    games.forEach(render);
+    var have = games.filter(function (g) { return g.hasPicture; }).length;
+    if (!games.length) setStatus('No .gb or .gbc files in /Games.');
+    else setStatus(games.length + ' games, ' + have + ' with a picture. Find box art to look the rest up.');
+    updateSave();
+  }).catch(function (e) { setStatus(e.message || String(e), true); });
+})();
+</script>
+</body>
+</html>
