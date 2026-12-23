@@ -44,7 +44,6 @@
       "-DCONFIG_BLUEPAD32_MAX_ALLOWLIST=4",
       "-DCONFIG_BLUEPAD32_GAP_SECURITY=1",
       "-DCONFIG_BLUEPAD32_LOG_LEVEL=2",
-      "-DCONFIG_BLUEPAD32_ENABLE_BLE_BY_DEFAULT=1",
       "-DCONFIG_BTSTACK_AUDIO=0",
       "-Wno-unused-variable",
       "-Wno-unused-function",

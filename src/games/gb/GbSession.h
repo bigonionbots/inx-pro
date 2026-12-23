@@ -37,6 +37,9 @@ enum {
 /** gbs_render_audio() output rate. */
 #define GBS_AUDIO_RATE 44100
 
+/** Internal RAM the core leaves free when it allocates (it uses PSRAM past that); 0 by default. */
+void gbs_set_internal_reserve(size_t bytes);
+
 /**
  * Starts a game. `rom` must stay valid while the session runs. Runs in Color mode when the
  * cartridge supports it. With `sound`, the sound hardware is emulated for gbs_render_audio();

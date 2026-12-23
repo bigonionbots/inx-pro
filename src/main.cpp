@@ -65,7 +65,7 @@
 #include "abs/AbsWifi.h"
 #include "activity/page/AudiobookDetailsActivity.h"
 #include "system/ListeningLock.h"
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_BLE_HID_HOST
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
 void metalioWifiPreinit();
 #endif
 #include "activity/settings/AbsActivity.h"
@@ -924,7 +924,7 @@ void setup() {
 #else
   heap_caps_malloc_extmem_enable(256);
 #endif
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_BLE_HID_HOST
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
   // The Wi-Fi driver, once and early, while internal RAM is in one piece (WifiInitMetalio.cpp).
   metalioWifiPreinit();
   MARK_BOOT_RAM("wifi preinit");

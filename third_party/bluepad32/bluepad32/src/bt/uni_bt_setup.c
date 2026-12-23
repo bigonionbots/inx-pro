@@ -43,10 +43,21 @@ static btstack_packet_callback_registration_t uni_hci_event_callback_registratio
 // #define MAX_ATTRIBUTE_VALUE_SIZE 300
 // static uint8_t hid_descriptor_storage[MAX_ATTRIBUTE_VALUE_SIZE];
 
+#if CONFIG_IDF_TARGET_ESP32S31
+// Inx: the S31 controller's inquiry filter is off (esp_bt_controller_config_t.bredr.inq_filter_en
+// = 0): with the class-of-device filter set it reported no inquiry results at all. Clear every
+// filter instead; the platform's on_device_discovered skips what is not a peripheral.
+static const hci_cmd_t inx_set_event_filter_clear = {HCI_OPCODE_HCI_SET_EVENT_FILTER, "1"};
+#endif
+
 static uint8_t setup_set_event_filter(void) {
+#if CONFIG_IDF_TARGET_ESP32S31
+    return hci_send_cmd(&inx_set_event_filter_clear, 0x00);
+#else
     // Filter out inquiry results before we start the inquiry
     return hci_send_cmd(&hci_set_event_filter_inquiry_cod, 0x01, 0x01, UNI_BT_COD_MAJOR_PERIPHERAL,
                         UNI_BT_COD_MAJOR_MASK);
+#endif
 }
 
 static uint8_t setup_write_simple_pairing_mode(void) {

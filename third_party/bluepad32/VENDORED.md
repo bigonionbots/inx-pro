@@ -9,9 +9,12 @@
   SBC/LC3/yxml/md5 headers (headers only) come with it under their own licences.
 
 Built only by `env:metalio` (`lib_deps = inx-bluepad32=symlink://third_party/bluepad32`), and only
-started by the game-mode boot. It needs the inx2 framework libs: a dual-mode controller whose
-BR/EDR and standard VHCI start only after `esp_bt_controller_set_classic_host(true)`
-(libbuilder `patches/inx-bt-classic-host.diff`).
+started by the game-mode boot. It needs the inx framework libs (inx6 now): a dual-mode controller
+whose BR/EDR and standard VHCI start only after `esp_bt_controller_set_classic_host(true)`
+(libbuilder `patches/inx-bt-classic-host.diff`), esp32s31-bt-lib cc027ec with IDF 911ae26bd1 and
+2bd03ecc66 backported (the LP clock on the main XTAL: Classic heard nothing on the RC clock), and
+`CONFIG_BT_CTRL_ALLOW_MALLOC_FROM_SPIRAM=y` (the controller's start then takes ~45 KB of internal
+RAM, not ~80 KB).
 
 ## Kept
 
@@ -30,12 +33,21 @@ BR/EDR and standard VHCI start only after `esp_bt_controller_set_classic_host(tr
 - `bluepad32/src/include/uni_config.h`, `bt/uni_bt_bredr.c`, `bt/uni_bt_sdp.c`: the ESP32-S31 is
   a dual-mode target too.
 - `btstack/port/esp32/btstack_port_esp32.c`: asks the S31 controller for Classic before
-  `esp_bt_controller_init()`; its HCI buffers are in PSRAM.
+  `esp_bt_controller_init()`; its HCI buffers are in PSRAM; the unused LE side gets 1 connection and
+  4 ACL buffers; internal RAM is logged at each step of the controller's start.
+- `bluepad32/src/bt/uni_bt_setup.c`: on the S31 the HCI event filters are cleared rather than set to
+  "inquiry results from peripherals only": the controller's inquiry filter is off
+  (`inq_filter_en = 0`), and with the filter set it reported no inquiry results at all.
 
 ## Inx's own files (`inx/`)
 
-- `btstack_config.h`: Classic + LE gamepad host, heap pools (`HAVE_MALLOC`), no audio or mesh.
+- `btstack_config.h`: Classic + LE gamepad host, heap pools (`HAVE_MALLOC`), no audio or mesh, no
+  controller-to-host flow control (the S31 controller rejects Host Buffer Size).
 - `inx_gamepad.h/.c`: Bluepad32 custom platform with a small C API (state, buttons) for the game.
+  It skips what is not a peripheral (no inquiry filter, above), pauses inquiry while a found pad
+  connects, and runs security level 0 (no pairing or encryption): the S31's BR/EDR controller
+  accepts Set Connection Encryption after pairing but never reports Encryption Change, so an
+  encrypted HID channel never opens. The abxylute M4 (HID mode) connects without encryption.
 - `bss_to_psram.py`: library extraScript; renames every object's `.bss` to `.ext_ram.bss.*` after
   compiling, so the stack's statics take PSRAM rather than internal RAM on every boot.
 - `library.json` flags: Bluepad32's Kconfig values, and BTstack's micro-ecc renamed

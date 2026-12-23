@@ -9,6 +9,7 @@
 #include <hci_dump.h>
 #include <hci_dump_embedded_stdout.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 #include <uni.h>
 
@@ -30,30 +31,61 @@ static void pad_init(int argc, const char** argv) {
 }
 
 static void pad_on_init_complete(void) {
-  logi("inx pad: Bluetooth up, searching\n");
+  printf("[inx pad] Bluetooth up, searching\n");
   atomic_store(&s_state, INX_PAD_STATE_SEARCHING);
   uni_bt_start_scanning_and_autoconnect_unsafe();
   uni_bt_allow_incoming_connections(true);
-  uni_bt_list_keys_unsafe();
+  // No pairing or encryption on the gamepad's link (security mode 2, level 0). The S31's BR/EDR
+  // controller (esp32s31-bt-lib cc027ec) accepts Set Connection Encryption after pairing but never
+  // reports Encryption Change, so an encrypted HID channel never opens. Pads that do not insist on
+  // encryption (the abxylute M4 in HID mode; most pads, per Bluepad32) connect without it.
+  gap_set_security_mode(GAP_SECURITY_MODE_2);
+  gap_set_security_level(LEVEL_0);
+}
+
+/** While a found gamepad connects, inquiry pauses (one radio, and the S31 controller was slow to
+ * finish a connection with inquiry running); it resumes if the pad has not connected by then. */
+#define INX_CONNECT_PAUSE_MS 30000
+static btstack_timer_source_t s_resume_timer;
+static bool s_search_paused;
+
+static void resume_search(btstack_timer_source_t* ts) {
+  (void)ts;
+  s_search_paused = false;
+  if (atomic_load(&s_state) == INX_PAD_STATE_CONNECTED) return;
+  printf("[inx pad] not connected in %d s, searching again\n", INX_CONNECT_PAUSE_MS / 1000);
+  uni_bt_start_scanning_and_autoconnect_unsafe();
+}
+
+static void pause_search(void) {
+  if (s_search_paused) return;
+  s_search_paused = true;
+  printf("[inx pad] pausing search while it connects\n");
+  uni_bt_stop_scanning_unsafe();
+  btstack_run_loop_set_timer_handler(&s_resume_timer, resume_search);
+  btstack_run_loop_set_timer(&s_resume_timer, INX_CONNECT_PAUSE_MS);
+  btstack_run_loop_add_timer(&s_resume_timer);
 }
 
 static uni_error_t pad_on_device_discovered(bd_addr_t addr, const char* name, uint16_t cod, uint8_t rssi) {
-  logi("inx pad: discovered %s name='%s' cod=0x%04x rssi=%d\n", bd_addr_to_str(addr), name ? name : "", cod, rssi);
+  // Only peripherals (keyboards, mice, gamepads): the S31 has no inquiry filter (uni_bt_setup.c).
+  if ((cod & UNI_BT_COD_MAJOR_MASK) != UNI_BT_COD_MAJOR_PERIPHERAL) return UNI_ERROR_IGNORE_DEVICE;
   // A keyboard alone is not a gamepad (some pads report keyboard plus gamepad; those pass).
-  if ((cod & UNI_BT_COD_MAJOR_MASK) == UNI_BT_COD_MAJOR_PERIPHERAL &&
-      (cod & UNI_BT_COD_MINOR_MASK) == UNI_BT_COD_MINOR_KEYBOARD) {
-    logi("inx pad: ignoring keyboard\n");
+  if ((cod & UNI_BT_COD_MINOR_MASK) == UNI_BT_COD_MINOR_KEYBOARD) {
+    printf("[inx pad] ignoring keyboard\n");
     return UNI_ERROR_IGNORE_DEVICE;
   }
+  printf("[inx pad] found %s '%s' (class 0x%04x)\n", bd_addr_to_str(addr), name ? name : "", cod);
+  pause_search();
   return UNI_ERROR_SUCCESS;
 }
 
 static void pad_on_device_connected(uni_hid_device_t* d) {
-  logi("inx pad: connected %s\n", bd_addr_to_str(d->conn.btaddr));
+  printf("[inx pad] connected %s\n", bd_addr_to_str(d->conn.btaddr));
 }
 
 static void pad_on_device_disconnected(uni_hid_device_t* d) {
-  logi("inx pad: disconnected '%s'\n", d->name);
+  printf("[inx pad] disconnected '%s'\n", d->name);
   atomic_store(&s_buttons, 0);
   atomic_store(&s_state, INX_PAD_STATE_SEARCHING);
   uni_bt_start_scanning_and_autoconnect_unsafe();
@@ -62,7 +94,7 @@ static void pad_on_device_disconnected(uni_hid_device_t* d) {
 static uni_error_t pad_on_device_ready(uni_hid_device_t* d) {
   strncpy(s_name, d->name, sizeof(s_name) - 1);
   s_name[sizeof(s_name) - 1] = 0;
-  logi("inx pad: ready '%s' (type %d)\n", d->name, d->controller_type);
+  printf("[inx pad] ready '%s' (type %d)\n", d->name, d->controller_type);
   atomic_store(&s_state, INX_PAD_STATE_CONNECTED);
   // One gamepad is enough; stop inquiry so it does not take radio time from the reports.
   uni_bt_stop_scanning_unsafe();
@@ -104,8 +136,8 @@ static const uni_property_t* pad_get_property(uni_property_idx_t idx) {
 }
 
 static void pad_on_oob_event(uni_platform_oob_event_t event, void* data) {
+  (void)event;
   (void)data;
-  logi("inx pad: oob event %d\n", event);
 }
 
 static struct uni_platform s_platform = {
@@ -123,7 +155,7 @@ static struct uni_platform s_platform = {
 
 static void pad_task(void* arg) {
   (void)arg;
-  // BTstack's log_info/log_error lines on the console; packets stay out of it.
+  // BTstack's log_error lines on the console; packets stay out of it.
   hci_dump_init(hci_dump_embedded_stdout_get_instance());
   hci_dump_enable_packet_log(false);
   btstack_init();
@@ -135,6 +167,7 @@ static void pad_task(void* arg) {
 
 bool inx_gamepad_start(int core, unsigned priority) {
   if (atomic_exchange(&s_started, true)) return true;
+  printf("[inx pad] start (state %u)\n", atomic_load(&s_state));
   atomic_store(&s_state, INX_PAD_STATE_STARTING);
   // Internal stack: the host writes bonds to NVS (flash), which a PSRAM stack cannot do.
   if (xTaskCreatePinnedToCore(pad_task, "btstack", 8192, NULL, priority, NULL, core) != pdPASS) {

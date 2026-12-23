@@ -18,7 +18,6 @@
 
 // Logging (to the serial console through hci_dump, packets off).
 #define ENABLE_LOG_ERROR
-#define ENABLE_LOG_INFO
 #define ENABLE_PRINTF_HEXDUMP
 
 // LE (for gamepads that only do LE)
@@ -36,7 +35,7 @@
 #define HCI_ACL_PAYLOAD_SIZE (1691 + 4)
 #define HCI_ACL_CHUNK_SIZE_ALIGNMENT 4
 
-#define ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL
+// No ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL: the S31 controller rejects Host Buffer Size (0x11).
 #define HCI_HOST_ACL_PACKET_LEN 1024
 #define HCI_HOST_ACL_PACKET_NUM 4
 #define HCI_HOST_SCO_PACKET_LEN 0

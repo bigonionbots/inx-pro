@@ -7,7 +7,8 @@
  * association expired) and streams could not connect. Every start goes through esp_wifi_init()
  * (Arduino's WiFi.mode()), wrapped at link time (-Wl,--wrap=esp_wifi_init): while BLE runs, the
  * static receive buffers it reserves in internal RAM go from 8 to 4 (~6.5 KB). It also logs the
- * driver's reason when the station drops, with the RAM left.
+ * driver's reason when the station drops, with the RAM left. (The Metalio build no longer has
+ * page-turner BLE, so the trim does not apply there now; game mode's Bluetooth runs without Wi-Fi.)
  *
  * The driver stays resident once started. Arduino tears it down whenever Wi-Fi goes off
  * (esp_wifi_deinit(), and both default netifs destroyed) and builds it again at the next start; on
@@ -19,7 +20,7 @@
  * internal RAM is still in one piece.
  */
 
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_BLE_HID_HOST
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
 
 #include <Arduino.h>
 #include <WiFi.h>

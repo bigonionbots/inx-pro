@@ -20,15 +20,20 @@
 #include <esp_heap_caps.h>
 /* Internal RAM when there is room (fastest), else PSRAM: the Metalio often has under 48 KB of
  * internal RAM free, and a slower game beats one that will not start. */
+static size_t internal_reserve;
 static void* gbs_fast_alloc(const size_t n) {
   /* 32-byte aligned, as the screen buffer was when it was a static. */
-  void* p = heap_caps_aligned_calloc(32, 1, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  void* p = NULL;
+  if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= n + internal_reserve)
+    p = heap_caps_aligned_calloc(32, 1, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (p) return p;
   playdate->system->logToConsole("%u bytes in PSRAM (internal RAM short)", (unsigned)n);
   return heap_caps_aligned_calloc(32, 1, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 #define GBS_FAST_ALLOC(n) gbs_fast_alloc(n)
+void gbs_set_internal_reserve(const size_t bytes) { internal_reserve = bytes; }
 #else
+void gbs_set_internal_reserve(const size_t bytes) { (void)bytes; }
 #define GBS_FAST_ALLOC(n) calloc(1, (n))
 #endif
 

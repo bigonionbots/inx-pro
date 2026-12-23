@@ -68,6 +68,15 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
+#if CONFIG_IDF_TARGET_ESP32S31
+#include "esp_heap_caps.h"
+/* Inx: internal RAM at each step of the controller's start, for game mode's budget. */
+static void inx_log_ram(const char *step) {
+    printf("[inx pad] %s: internal RAM %u free (largest %u)\n", step,
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+}
+#endif
 
 uint32_t esp_log_timestamp();
 
@@ -255,11 +264,25 @@ static int transport_open(void){
         esp_bt_controller_set_classic_host(true);
 #endif
         esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+#if CONFIG_IDF_TARGET_ESP32S31
+        /* Inx: the LE side is unused (Classic gamepads; no NimBLE on the Metalio), but the dual-mode
+         * controller starts it anyway, sized from the framework's NimBLE settings. Keep it small. */
+        printf("[inx pad] LE defaults: conns %u, ACL bufs %u x %u, evt bufs %u+%u x %u, adv sets %u, syncs %u\n",
+               bt_cfg.ble.nimble_max_connections, bt_cfg.ble.ble_acl_buf_count, bt_cfg.ble.ble_acl_buf_size,
+               bt_cfg.ble.ble_hci_evt_hi_buf_count, bt_cfg.ble.ble_hci_evt_lo_buf_count,
+               bt_cfg.ble.ble_hci_evt_buf_size, bt_cfg.ble.ble_multi_adv_instances, bt_cfg.ble.ble_ll_sync_cnt);
+        bt_cfg.ble.nimble_max_connections = 1;
+        if (bt_cfg.ble.ble_acl_buf_count > 4) bt_cfg.ble.ble_acl_buf_count = 4;
+        inx_log_ram("before controller init");
+#endif
         ret = esp_bt_controller_init(&bt_cfg);
         if (ret) {
             log_error("transport: esp_bt_controller_init failed");
             return -1;
         }
+#if CONFIG_IDF_TARGET_ESP32S31
+        inx_log_ram("after controller init");
+#endif
 
     }
 
@@ -278,6 +301,9 @@ static int transport_open(void){
         log_error("transport: esp_bt_controller_enable failed");
         return -1;
     }
+#if CONFIG_IDF_TARGET_ESP32S31
+    inx_log_ram("after controller enable");
+#endif
 
     esp_vhci_host_register_callback(&vhci_host_cb);
 
