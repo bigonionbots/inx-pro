@@ -137,6 +137,7 @@ void BluetoothActivity::onEnter() {
 void BluetoothActivity::onExit() {
   ble_mapping::setLearningActive(false);
   if (BleHid.isScanning()) BleHid.stopScan();
+  scanPending_ = false;
 #if INX_BT_HEADPHONES
   if (headphonesScanning_) MetalioHeadphones::scan(false);
   headphonesScanning_ = false;
@@ -145,7 +146,7 @@ void BluetoothActivity::onExit() {
 }
 
 uint32_t BluetoothActivity::signature() const {
-  const uint32_t state = (bluetoothEnabled() ? 8u : 0u) |
+  const uint32_t state = (bluetoothEnabled() ? 8u : 0u) | (scanPending_ ? 16u : 0u) | (scanStartFailed_ ? 32u : 0u) |
                          (BleHid.isConnected() ? 1u : BleHid.isConnecting() ? 2u : BleHid.isScanning() ? 4u : 0u);
   uint32_t view = 0;
   if (view_ == View::Devices) view = 1;
@@ -246,10 +247,14 @@ void BluetoothActivity::render() {
       y += kRowHeight;
     }
   } else {
-    drawRow(renderer, y, BleHid.isScanning() ? "Stop scan" : "Scan again", "", true);
+    drawRow(renderer, y, BleHid.isScanning() || scanPending_ ? "Stop scan" : "Scan again", "", true);
     y += kRowHeight;
     const uint8_t found = BleHid.deviceCount();
-    if (found == 0) {
+    if (scanPending_) {
+      drawRow(renderer, y, "Starting Bluetooth...", "", false);
+    } else if (scanStartFailed_) {
+      drawRow(renderer, y, "Bluetooth did not start", "", false);
+    } else if (found == 0) {
       drawRow(renderer, y, BleHid.isScanning() ? "Looking for HID remotes..." : "No remotes found", "", false);
     } else {
       for (uint8_t i = 0; i < found; ++i) {
@@ -349,12 +354,18 @@ void BluetoothActivity::handleHeadphonesTap(const int row) {
 
 void BluetoothActivity::startScan() {
   if (!bluetoothEnabled()) return;
+  view_ = View::Scan;
+  scanStartFailed_ = false;
   if (!BleHid.isRunning()) {
+    // The Metalio starts the stack only on demand, in the background: show the scan page now and
+    // start the scan from loop() once the stack is up, rather than leave the tap with no answer.
     startBluetooth();
+    scanPending_ = true;
+    render();
     return;
   }
+  scanPending_ = false;
   BleHid.startScan(kScanDurationMs);
-  view_ = View::Scan;
   render();
 }
 
@@ -453,6 +464,7 @@ bool BluetoothActivity::handleTouchInput() {
       render();
     } else if (view_ == View::Devices || view_ == View::Device || view_ == View::Scan) {
       if (view_ == View::Scan && BleHid.isScanning()) BleHid.stopScan();
+      scanPending_ = false;
       view_ = view_ == View::Device ? View::Devices : View::Menu;
       render();
     } else {
@@ -534,7 +546,8 @@ bool BluetoothActivity::handleTouchInput() {
   }
 
   if (row == 0) {
-    if (BleHid.isScanning()) BleHid.stopScan();
+    if (scanPending_) scanPending_ = false;
+    else if (BleHid.isScanning()) BleHid.stopScan();
     else startScan();
     render();
   } else {
@@ -544,6 +557,15 @@ bool BluetoothActivity::handleTouchInput() {
 }
 
 void BluetoothActivity::loop() {
+  if (scanPending_ && view_ == View::Scan) {
+    if (BleHid.isRunning()) {
+      scanPending_ = false;
+      BleHid.startScan(kScanDurationMs);
+    } else if (!bluetoothStarting()) {
+      scanPending_ = false;  // the start task ended without a running stack
+      scanStartFailed_ = true;
+    }
+  }
   if (handleTouchInput()) return;
   handleMappingInput();
 

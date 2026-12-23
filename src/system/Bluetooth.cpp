@@ -77,6 +77,8 @@ bool setBluetoothEnabled(const bool enabled) {
 
 bool bluetoothRunning() { return BleHid.isRunning(); }
 
+bool bluetoothStarting() { return startInFlight.load(std::memory_order_acquire); }
+
 void startBluetooth() {
   if (!bluetoothEnabled()) return;
   stopRequested.store(false, std::memory_order_release);
@@ -108,6 +110,7 @@ void stopBluetooth() {
 bool bluetoothEnabled() { return false; }
 bool setBluetoothEnabled(bool) { return false; }
 bool bluetoothRunning() { return false; }
+bool bluetoothStarting() { return false; }
 void startBluetooth() {}
 void stopBluetooth() {}
 

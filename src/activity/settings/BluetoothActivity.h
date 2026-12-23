@@ -38,6 +38,9 @@ class BluetoothActivity final : public Activity {
   void renderHeadphones(int y);
   void handleHeadphonesTap(int row);
   bool headphonesScanning_ = false;
+  // Scan was tapped with the stack down: the scan starts once startBluetooth() has it up.
+  bool scanPending_ = false;
+  bool scanStartFailed_ = false;
 
   View view_ = View::Menu;
   int learningAction_ = -1;
