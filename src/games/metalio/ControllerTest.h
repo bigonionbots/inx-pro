@@ -2,15 +2,15 @@
 
 /**
  * @file ControllerTest.h
- * @brief Metalio experiment: does a Bluetooth game controller speak BLE HID, and what does it send?
+ * @brief Metalio experiment: pair a Bluetooth game controller (Classic or LE) and show its buttons.
  *
- * Page-turner BLE (BleKeyboardHost) cannot start once the normal UI is up: its controller init
- * runs out of internal RAM. launch() records the request in RTC memory and restarts; setup() calls
- * run() once the display is up but before Wi-Fi and audio take their RAM. It starts NimBLE itself,
- * scans for 12 s logging every advertiser ([PADTEST]), connects to the likeliest game controller
- * (gamepad appearance, HID service, or a controller-like name), pairs, logs its services and HID
- * report map, and logs every input report for 40 s while the buttons are pressed. The results are
- * also saved to /.system/controllertest.log and printed on the next boot. Then it restarts.
+ * Bluetooth cannot start once the normal UI is up (the controller runs out of internal RAM), and
+ * only a game-mode boot asks the controller for Bluetooth Classic. launch() records the request in
+ * RTC memory and restarts; setup() calls run() once the display is up but before Wi-Fi and audio
+ * take their RAM. It starts Bluepad32 on BTstack (third_party/bluepad32, inx_gamepad.h), searches
+ * for 60 s for a controller in pairing mode (or a bonded one), then logs every button change for
+ * 40 s ([PADTEST]). The results are also saved to /.system/controllertest.log and printed on the
+ * next boot. Then it restarts.
  */
 
 #if INX_HAS_GAMES && FREEINK_DEVICE_METALIO_EINK4_PLUS
