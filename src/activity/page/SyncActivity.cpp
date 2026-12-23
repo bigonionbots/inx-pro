@@ -5,11 +5,10 @@
 
 #include "SyncActivity.h"
 
-#include <algorithm>
-
 #include <BoardConfig.h>
-
 #include <GfxRenderer.h>
+
+#include <algorithm>
 
 #include "activity/settings/DeviceInfoActivity.h"
 #include "activity/settings/KOReaderSettingsActivity.h"
@@ -18,11 +17,12 @@
 #if FREEINK_CAP_BLE_HID_HOST
 #include "activity/settings/BluetoothActivity.h"
 #endif
+#include "activity/settings/HeadphonesActivity.h"
 #if FREEINK_CAP_USB_MSC
 #include "activity/network/UsbFileTransferActivity.h"
 #endif
-#include "images/DeviceManagementIcons.h"
 #include "images/DeviceManagementCustomIcons.h"
+#include "images/DeviceManagementIcons.h"
 #include "images/DeviceManagementWifi.h"
 #include "state/SystemSetting.h"
 #include "system/Fonts.h"
@@ -69,7 +69,7 @@ constexpr DeviceItem fileTransferItems[] = {
 };
 #endif
 
-#if FREEINK_CAP_BLE_HID_HOST
+#if FREEINK_CAP_BLE_HID_HOST || INX_HAS_HEADPHONES_PAGE
 constexpr int kWifiIndex = 1;
 constexpr int kBluetoothIndex = 2;
 constexpr int kKoReaderSyncIndex = 3;
@@ -78,7 +78,11 @@ constexpr int kDeviceInformationIndex = 5;
 constexpr DeviceItem menuItems[] = {
     {"File Transfer", "Wi-fi, Calibre, USB, and hotspot", DeviceManagementFileTransfer, nullptr},
     {"Wifi", "Manage saved WiFi networks", DeviceManagementWifi, nullptr},
+#if FREEINK_CAP_BLE_HID_HOST
     {"Bluetooth", "Connect BLE remotes and map buttons", DeviceManagementBluetooth, nullptr},
+#else
+    {"Bluetooth", "Pair headphones for audiobooks and music", DeviceManagementBluetooth, nullptr},
+#endif
     {"KOReader Sync", "Synchronize reading progress with KOReader", DeviceManagementKoreaderSync, nullptr},
     {"Check for updates", "Check for firmware updates", DeviceManagementUpdates, nullptr},
     {"Device Information", "View device and firmware information", DeviceManagementDeviceInfo, nullptr},
@@ -99,7 +103,7 @@ constexpr DeviceItem menuItems[] = {
 
 constexpr int fileTransferItemCount = static_cast<int>(sizeof(fileTransferItems) / sizeof(fileTransferItems[0]));
 constexpr int menuItemCount = static_cast<int>(sizeof(menuItems) / sizeof(menuItems[0]));
-}
+}  // namespace
 
 void SyncActivity::onEnter() {
   UiPage::onEnter();
@@ -122,6 +126,14 @@ void SyncActivity::activateItem(const int index) {
 #if FREEINK_CAP_BLE_HID_HOST
     if (index == kBluetoothIndex) {
       enter(new BluetoothActivity(renderer, mappedInput, [this] {
+        exit();
+        updateRequired = true;
+      }));
+      return;
+    }
+#elif INX_HAS_HEADPHONES_PAGE
+    if (index == kBluetoothIndex) {
+      enter(new HeadphonesActivity(renderer, mappedInput, [this] {
         exit();
         updateRequired = true;
       }));
@@ -177,8 +189,6 @@ void SyncActivity::activateItem(const int index) {
 }
 
 void SyncActivity::loop() {
-
-
   if (!subActivity && menuInput()) return;
 
   if (!subActivity && mappedInput.hasTouch() && mappedInput.wasTouchSwipeUpForRenderer(renderer)) {
@@ -264,9 +274,7 @@ void SyncActivity::content() {
     const int maxTextWidth = std::max(8, screenWidth - kTextX - kSideMargin);
 
     const int titleY = itemY + (currentRowHeight - contentHeight) / 2;
-    renderer.bitmap.icon(items[index].icon, kIconX,
-                         itemY + (currentRowHeight - kIconSize) / 2, kIconSize,
-                         kIconSize);
+    renderer.bitmap.icon(items[index].icon, kIconX, itemY + (currentRowHeight - kIconSize) / 2, kIconSize, kIconSize);
     const char* label = LanguageManager::translateText(items[index].label);
     const char* description = LanguageManager::translateText(items[index].description);
     const char* tag = items[index].tag ? LanguageManager::translateText(items[index].tag) : nullptr;
@@ -276,20 +284,18 @@ void SyncActivity::content() {
       const int tagWidth = renderer.text.getWidth(tagFont, tag, EpdFontFamily::REGULAR);
       titleWidth = std::max(8, maxTextWidth - tagWidth - 12);
     }
-    const std::string title = renderer.text.truncate(titleFont, label ? label : "", titleWidth,
-                                                     EpdFontFamily::REGULAR);
+    const std::string title = renderer.text.truncate(titleFont, label ? label : "", titleWidth, EpdFontFamily::REGULAR);
     renderer.text.render(titleFont, kTextX, titleY, title.c_str(), true, EpdFontFamily::REGULAR);
     if (tag != nullptr && tag[0] != '\0') {
       const int labelWidth = renderer.text.getWidth(titleFont, title.c_str(), EpdFontFamily::REGULAR);
       const int tagX = kTextX + labelWidth + 12;
       const int tagWidth = std::max(8, screenWidth - kSideMargin - tagX);
       const std::string shownTag = renderer.text.truncate(tagFont, tag, tagWidth, EpdFontFamily::REGULAR);
-      renderer.text.renderGray(tagFont, tagX,
-                               titleY + (titleHeight - tagLineHeight) / 2, shownTag.c_str(), true,
+      renderer.text.renderGray(tagFont, tagX, titleY + (titleHeight - tagLineHeight) / 2, shownTag.c_str(), true,
                                EpdFontFamily::REGULAR);
     }
-    const std::string subtitle = renderer.text.truncate(subtitleFont, description ? description : "",
-                                                        maxTextWidth, EpdFontFamily::REGULAR);
+    const std::string subtitle =
+        renderer.text.truncate(subtitleFont, description ? description : "", maxTextWidth, EpdFontFamily::REGULAR);
     renderer.text.render(subtitleFont, kTextX, titleY + titleHeight + kSubtitleGap, subtitle.c_str(), true,
                          EpdFontFamily::REGULAR);
 
