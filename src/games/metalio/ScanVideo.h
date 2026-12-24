@@ -28,7 +28,7 @@ constexpr int ROW_BYTES = WIDTH / 8;
 void panelUp();
 /** Starts scanning. False if the buffers or the task could not be had. Call after panelUp(). */
 bool begin(int passes);
-/** Stops after the current scan and powers the panel down. */
+/** Stops after the current scan, clears the glass white (a full clearing refresh) and powers the panel down. */
 void stop();
 
 /** The picture to show. Write rows, then markRows() them. */

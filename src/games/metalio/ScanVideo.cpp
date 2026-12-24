@@ -44,14 +44,14 @@ const EpdWaveformMode kMode = {MODE_DU, 1, const_cast<const EpdWaveformPhases**>
 const EpdWaveformMode* const kModes[] = {&kMode};
 const EpdWaveform kWaveform = {1, 1, const_cast<const EpdWaveformMode**>(kModes), kIntervals};
 
-uint8_t* gTarget = nullptr;    // what the game wants shown (1 bpp, 1 = black)
-uint8_t* gShown = nullptr;     // what the panel is being driven to (1 bpp)
-uint8_t* gDriving = nullptr;   // pixels still being driven (1 bpp)
-uint8_t* gCounters = nullptr;  // scans left per driven pixel
-uint8_t* gFrame = nullptr;     // EPDiy difference frame, 1 byte per pixel
-bool* gLines = nullptr;        // rows with a pixel to drive in the next scan
+uint8_t* gTarget = nullptr;           // what the game wants shown (1 bpp, 1 = black)
+uint8_t* gShown = nullptr;            // what the panel is being driven to (1 bpp)
+uint8_t* gDriving = nullptr;          // pixels still being driven (1 bpp)
+uint8_t* gCounters = nullptr;         // scans left per driven pixel
+uint8_t* gFrame = nullptr;            // EPDiy difference frame, 1 byte per pixel
+bool* gLines = nullptr;               // rows with a pixel to drive in the next scan
 volatile uint8_t* gMarked = nullptr;  // rows changed since their last scan (heap: see begin())
-uint8_t* gSettling = nullptr;          // rows driven in the last scan
+uint8_t* gSettling = nullptr;         // rows driven in the last scan
 int gPasses = 4;
 
 TaskHandle_t gTask = nullptr;
@@ -183,6 +183,9 @@ void stop() {
   gRunning.store(false);
   if (gWake) xSemaphoreGive(gWake);
   for (int i = 0; i < 100 && gTask; ++i) vTaskDelay(pdMS_TO_TICKS(10));
+  // Leave the glass white and settled: after minutes of 1-bit scanning the reader's first full
+  // refresh left the whole page greyish until the next one.
+  epd_clear();
   epd_poweroff();
 }
 
