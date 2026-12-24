@@ -11,6 +11,7 @@
 #include <MetalioPlusEpdBoard.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
+#include <soc/soc.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -79,6 +80,17 @@ void powerOff() {
 }
 
 void* psram(const size_t bytes) { return heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+
+/** Internal RAM, but not the S31's LP RAM (uncached and slow, handed out once SRAM is short): PSRAM then. */
+void* fastInternal(const size_t bytes) {
+  void* p = heap_caps_calloc(1, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  const auto at = reinterpret_cast<uintptr_t>(p);
+  if (p && at >= SOC_LP_RAM_LOW && at < SOC_LP_RAM_HIGH) {
+    heap_caps_free(p);
+    p = nullptr;
+  }
+  return p ? p : psram(bytes);
+}
 
 /** Updates row `r`'s drive codes for the next scan; true if any of its pixels is driven in it. */
 bool prepareRow(const int r) {
@@ -191,8 +203,8 @@ bool begin(const int passes) {
   gLines = static_cast<bool*>(psram(HEIGHT * sizeof(bool)));
   // Read every scan, so internal RAM, which game mode has to spare; as statics they took it on
   // every boot, from Wi-Fi and audio.
-  gMarked = static_cast<volatile uint8_t*>(heap_caps_calloc(HEIGHT, 1, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-  gSettling = static_cast<uint8_t*>(heap_caps_calloc(HEIGHT, 1, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  gMarked = static_cast<volatile uint8_t*>(fastInternal(HEIGHT));
+  gSettling = static_cast<uint8_t*>(fastInternal(HEIGHT));
   gWake = xSemaphoreCreateBinary();
   if (!gTarget || !gShown || !gDriving || !gCounters || !gFrame || !gLines || !gMarked || !gSettling || !gWake)
     return false;

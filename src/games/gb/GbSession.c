@@ -21,13 +21,27 @@
 /* Internal RAM when there is room (fastest), else PSRAM: the Metalio often has under 48 KB of
  * internal RAM free, and a slower game beats one that will not start. */
 static size_t internal_reserve;
+#include <soc/soc.h>
+/* Internal RAM includes the S31's LP RAM (32 KB at 0x2e000000), which the heap hands out once the
+ * main SRAM is short (Bluetooth LE takes more of it than Classic). It is uncached and slow: with the
+ * screen buffer there, drawing a frame took 60 ms, and with the core's state there, a frame took
+ * 130 ms (5 fps). PSRAM, behind the cache, keeps full speed. */
+static bool in_lp_ram(const void* p) {
+  return (uintptr_t)p >= SOC_LP_RAM_LOW && (uintptr_t)p < SOC_LP_RAM_HIGH;
+}
 static void* gbs_fast_alloc(const size_t n) {
   /* 32-byte aligned, as the screen buffer was when it was a static. */
   void* p = NULL;
   if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= n + internal_reserve)
     p = heap_caps_aligned_calloc(32, 1, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (p && in_lp_ram(p)) {
+    heap_caps_free(p);
+    p = NULL;
+    playdate->system->logToConsole("%u bytes in PSRAM (internal RAM left was LP RAM, slow)", (unsigned)n);
+  } else if (!p) {
+    playdate->system->logToConsole("%u bytes in PSRAM (internal RAM short)", (unsigned)n);
+  }
   if (p) return p;
-  playdate->system->logToConsole("%u bytes in PSRAM (internal RAM short)", (unsigned)n);
   return heap_caps_aligned_calloc(32, 1, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 #define GBS_FAST_ALLOC(n) gbs_fast_alloc(n)
