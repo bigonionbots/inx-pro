@@ -32,6 +32,12 @@ bool pending();
 /** Runs the pending game, then restarts into the normal UI. Call from setup() after gpio and SD. */
 [[noreturn]] void run();
 
+/**
+ * At boot, after the saved light settings are applied: back from game mode, puts the frontlight as
+ * it was when game mode was launched (game mode used the same). Once.
+ */
+void restoreLight();
+
 }  // namespace GameModeMetalio
 
 #endif

@@ -32,6 +32,9 @@ extern void onPlayStory(const std::string& path, const std::string& title);
 #if INX_HAS_AUDIO_MODULE
 #include "system/AudioPlayer.h"
 #endif
+#if INX_HAS_GAMES && FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "games/metalio/GameModeMetalio.h"
+#endif
 extern void openReaderFromCallback(const std::string& path, std::function<void()> returnToCaller);
 extern bool sdCardAvailable;
 extern HalDisplay display;
@@ -62,6 +65,9 @@ void BootActivity::onEnter() {
       frontlight.setBrightness(lightSettings.brightness);
       if (lightSettings.enabled == 0) frontlight.off();
     }
+#endif
+#if INX_HAS_GAMES && FREEINK_DEVICE_METALIO_EINK4_PLUS
+    GameModeMetalio::restoreLight();  // back from game mode: the light as it was before it
 #endif
   }
 

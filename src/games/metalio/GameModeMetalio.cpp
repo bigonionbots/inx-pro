@@ -15,6 +15,7 @@
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <FrontlightManager.h>
 #include <inx_gamepad.h>
 
 #include <algorithm>
@@ -31,6 +32,8 @@
 #include "games/gb/GbSession.h"
 #include "system/TouchOrientation.h"
 
+extern FrontlightManager frontlight;  // DeviceRuntime.cpp
+
 extern HalGPIO gpio;
 
 namespace GameModeMetalio {
@@ -43,8 +46,21 @@ constexpr uint32_t kMagic = 0x6A3EB0A7u;
 struct LaunchRecord {
   uint32_t magic;
   char path[256];
+  uint8_t lightBrightness;  // the frontlight as the reader had it (0: off)
+  uint8_t lightWarm;
 };
 RTC_NOINIT_ATTR LaunchRecord gLaunch;
+
+// The same light, handed back to the reader on the way out (restoreLight()).
+constexpr uint32_t kLightMagic = 0x1167B0A7u;
+struct LightRecord {
+  uint32_t magic;
+  uint8_t brightness;
+  uint8_t warm;
+};
+RTC_NOINIT_ATTR LightRecord gReturnLight;
+uint8_t gLightBrightness = 0;
+uint8_t gLightWarm = 50;
 
 /** Scans per colour change. More gives deeper black and white, fewer gives quicker motion. */
 constexpr int kPasses = 5;
@@ -422,6 +438,7 @@ void startGamepad() {
 
 [[noreturn]] void leave(const char* why) {
   INX_SERIAL.printf("[GAMEMODE] leaving: %s\n", why);
+  gReturnLight = {kLightMagic, gLightBrightness, gLightWarm};
   ScanVideo::stop();
   delay(200);
   esp_restart();
@@ -433,6 +450,8 @@ bool pending() { return gLaunch.magic == kMagic; }
 
 void launch(const char* romPath) {
   std::snprintf(gLaunch.path, sizeof(gLaunch.path), "%s", romPath ? romPath : "");
+  gLaunch.lightBrightness = frontlight.brightness();
+  gLaunch.lightWarm = frontlight.colorTemperature();
   gLaunch.magic = kMagic;
   esp_restart();
 }
@@ -624,6 +643,12 @@ void run() {
   gLaunch.magic = 0;  // a crash from here on boots back into the normal UI
   std::string romPath(gLaunch.path, strnlen(gLaunch.path, sizeof(gLaunch.path)));
   INX_SERIAL.printf("[GAMEMODE] start%s%s\n", romPath.empty() ? "" : ": ", romPath.c_str());
+  // The reader's light, as it was at launch (begun in DeviceRuntime::initialize, left at 0).
+  gLightBrightness = std::min<uint8_t>(gLaunch.lightBrightness, 100);
+  gLightWarm = std::min<uint8_t>(gLaunch.lightWarm, 100);
+  frontlight.setColorTemperature(gLightWarm);
+  frontlight.setBrightness(gLightBrightness);
+  INX_SERIAL.printf("[GAMEMODE] light %u%%, warm %u%%\n", gLightBrightness, gLightWarm);
 
   ScanVideo::panelUp();
   if (!ScanVideo::begin(kPasses)) leave("no memory for the scan buffers");
@@ -646,6 +671,14 @@ void run() {
     romPath.clear();
     ScanVideo::clean();  // back to the menu: a full clearing refresh
   }
+}
+
+void restoreLight() {
+  if (gReturnLight.magic != kLightMagic) return;
+  gReturnLight.magic = 0;
+  frontlight.setColorTemperature(std::min<uint8_t>(gReturnLight.warm, 100));
+  frontlight.setBrightness(std::min<uint8_t>(gReturnLight.brightness, 100));
+  INX_SERIAL.printf("[GAMEMODE] back: light %u%%, warm %u%%\n", gReturnLight.brightness, gReturnLight.warm);
 }
 
 }  // namespace GameModeMetalio
