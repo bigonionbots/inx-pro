@@ -10,6 +10,8 @@
 #include <Arduino.h>
 #include <SDCardManager.h>
 #include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -128,7 +130,7 @@ Thumb ditherToFit(const uint8_t* grey, const int w, const int h, const int boxW,
   return out;
 }
 
-Thumb decode(const std::string& picture, const int boxW, const int boxH) {
+Thumb decodeNow(const std::string& picture, const int boxW, const int boxH) {
   size_t size = 0;
   uint8_t* data = readFile(picture, &size);
   if (!data) return Thumb{};
@@ -147,6 +149,39 @@ Thumb decode(const std::string& picture, const int boxW, const int boxH) {
   heap_caps_free(data);
   if (!out.bits) INX_SERIAL.printf("[GAMEMODE] thumbnail %s would not decode\n", picture.c_str());
   return out;
+}
+
+// stb's PNG reader takes a 7.9 KB stack frame (its zlib decoder and Huffman tables, inlined into
+// stbi__parse_png_file), more than game mode's whole 8 KB loop task stack: every PNG header read or
+// decode ran the stack down into the heap below it (heap corruption, then a crash as a game started;
+// the S31's stack guard did not catch it). So each picture is decoded on a short-lived task with
+// room for it, while the caller waits.
+constexpr uint32_t kDecodeStackBytes = 16 * 1024;
+
+struct DecodeJob {
+  const std::string* picture;
+  int boxW;
+  int boxH;
+  Thumb out;
+  TaskHandle_t waiter;
+};
+
+void decodeTask(void* argument) {
+  auto* job = static_cast<DecodeJob*>(argument);
+  job->out = decodeNow(*job->picture, job->boxW, job->boxH);
+  xTaskNotifyGive(job->waiter);  // the job lives on the waiter's stack: not touched after this
+  vTaskDelete(nullptr);
+}
+
+Thumb decode(const std::string& picture, const int boxW, const int boxH) {
+  DecodeJob job{&picture, boxW, boxH, Thumb{}, xTaskGetCurrentTaskHandle()};
+  if (xTaskCreatePinnedToCore(decodeTask, "game_thumb", kDecodeStackBytes, &job, uxTaskPriorityGet(nullptr), nullptr,
+                              xPortGetCoreID()) != pdPASS) {
+    INX_SERIAL.printf("[GAMEMODE] no memory to decode the thumbnail %s\n", picture.c_str());
+    return Thumb{};
+  }
+  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+  return job.out;
 }
 
 }  // namespace
