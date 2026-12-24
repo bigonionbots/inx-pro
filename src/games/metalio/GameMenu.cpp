@@ -22,6 +22,7 @@
 
 #include "GameModeSettings.h"
 #include "GameScreen.h"
+#include "GameSound.h"
 #include "GameThumbs.h"
 #include "ScanVideo.h"
 #include "system/TouchOrientation.h"
@@ -74,6 +75,9 @@ enum Action : int {
   kFindPads,
   kStopFinding,
   kChooseFound,  // value: index in the found list
+  kSound,
+  kVolumeDown,
+  kVolumeUp,
 };
 
 /** The visible screen, less the rows and columns under the bezel. */
@@ -226,6 +230,15 @@ void Menu::drawMain() {
   drawHeader("Game Boy", false);
   const int w = usableW() - 2 * kMargin;
   int y = kHeaderH + 16;
+  // Five rows and the help lines fit the landscape screen at this height.
+  constexpr int kMainRowH = 84;
+  constexpr int kVolumeW = 110;
+  char sound[64];
+  if (GameModeSettings::sound() == GameModeSettings::Sound::Off) {
+    std::snprintf(sound, sizeof(sound), "Off");
+  } else {
+    std::snprintf(sound, sizeof(sound), "%s, %d%%", GameSound::statusText(), GameModeSettings::volume());
+  }
   char controllers[64];
   if (inx_gamepad_state() == INX_PAD_STATE_CONNECTED) {
     char name[48];
@@ -241,18 +254,28 @@ void Menu::drawMain() {
   } rows[] = {
       {"Play", roms_.empty() ? "No games" : "", kPlay},
       {"Starting orientation", GameModeSettings::startLandscape() ? "Landscape" : "Portrait", kOrientation},
+      {"Sound", sound, kSound},
       {"Controllers", controllers, kControllers},
       {"Exit to reader", "", kExit},
   };
+  int soundY = y;
   for (const auto& row : rows) {
-    const Box box{kMargin, y, w, kRowH};
+    // The sound row leaves room on its right for the volume buttons.
+    const bool soundRow = row.action == kSound;
+    if (soundRow) soundY = y;
+    const Box box{kMargin, y, soundRow ? w - 2 * (kVolumeW + 12) : w, kMainRowH};
     addItem(box, row.action);
-    y += kRowH + 8;
+    y += kMainRowH + 8;
   }
+  const size_t volumeItem = items_.size();
+  addItem({kMargin + w - 2 * kVolumeW - 12, soundY + 8, kVolumeW, kMainRowH - 16}, kVolumeDown);
+  addItem({kMargin + w - kVolumeW, soundY + 8, kVolumeW, kMainRowH - 16}, kVolumeUp);
   // Rows drawn after the items exist, so the selection can be shown.
   for (size_t i = 0; i < std::size(rows); ++i) {
     drawRow(items_[i].box, rows[i].label, rows[i].value, static_cast<int>(i) == selected_);
   }
+  drawButton(items_[volumeItem].box, "Vol -", static_cast<int>(volumeItem) == selected_);
+  drawButton(items_[volumeItem + 1].box, "Vol +", static_cast<int>(volumeItem + 1) == selected_);
   y += 24;
   if (roms_.empty()) {
     GameScreen::text(Font::Small, kMargin, y, "Put .gb or .gbc ROMs in /Games on the card.", w);
@@ -260,7 +283,7 @@ void Menu::drawMain() {
   }
   GameScreen::text(Font::Small, kMargin, y, "Pad: d-pad, A choose, B back, L or R clean the screen.", w);
   y += GameScreen::lineHeight(Font::Small) + 4;
-  GameScreen::text(Font::Small, kMargin, y, "Power button: back to the reader.", w);
+  GameScreen::text(Font::Small, kMargin, y, "Volume keys: game volume. Power button: back to the reader.", w);
 }
 
 void Menu::drawGameCell(const int index, const Box& cell, const bool selected) {
@@ -447,6 +470,9 @@ bool Menu::decodeOneThumb() {
 
 uint32_t Menu::signature() const {
   uint32_t s = static_cast<uint32_t>(inx_gamepad_state()) * 7u + static_cast<uint32_t>(found_.size()) * 131u;
+  if (screen_ == Screen::Main) {
+    for (const char* p = GameSound::statusText(); *p; ++p) s = s * 31u + static_cast<uint8_t>(*p);
+  }
   if (screen_ == Screen::Main || screen_ == Screen::Controllers) {
     char name[48];
     inx_gamepad_name(name, sizeof(name));
@@ -490,6 +516,24 @@ bool Menu::handle(const Item& item) {
       break;
     case kControllers:
       setScreen(Screen::Controllers);
+      break;
+    case kSound: {
+      using GameModeSettings::Sound;
+      const Sound now = GameModeSettings::sound();
+      GameModeSettings::setSound(now == Sound::Off       ? Sound::Speaker
+                                 : now == Sound::Speaker ? Sound::Headphones
+                                                         : Sound::Off);
+      GameModeSettings::save();
+      GameSound::apply();
+      redraw_ = true;
+      break;
+    }
+    case kVolumeDown:
+    case kVolumeUp:
+      GameModeSettings::setVolume(GameModeSettings::volume() + (item.action == kVolumeUp ? 10 : -10));
+      GameModeSettings::save();
+      GameSound::apply();
+      redraw_ = true;
       break;
     case kExit:
       result_.clear();
@@ -641,8 +685,15 @@ std::string Menu::run() {
     if (pressed & INX_PAD_DOWN) dy = 1;
     if (pressed & INX_PAD_LEFT) dx = -1;
     if (pressed & INX_PAD_RIGHT) dx = 1;
-    if (gpio.wasPressed(HalGPIO::BTN_UP) || gpio.wasPressed(HalGPIO::BTN_LEFT)) dy = -1;
-    if (gpio.wasPressed(HalGPIO::BTN_DOWN) || gpio.wasPressed(HalGPIO::BTN_RIGHT)) dy = 1;
+    // The side volume rocker arrives as BTN_UP/BTN_DOWN too (pressedVolumeKey() tells it apart):
+    // it sets the game volume; PREV/NEXT below the screen move the selection.
+    const bool rocker = gpio.pressedVolumeKey() != HalGPIO::VolumeKey::None;
+    if (rocker && (gpio.wasPressed(HalGPIO::BTN_UP) || gpio.wasPressed(HalGPIO::BTN_DOWN))) {
+      handle({{0, 0, 0, 0}, gpio.wasPressed(HalGPIO::BTN_UP) ? kVolumeUp : kVolumeDown, 0});
+    } else {
+      if (gpio.wasPressed(HalGPIO::BTN_UP) || gpio.wasPressed(HalGPIO::BTN_LEFT)) dy = -1;
+      if (gpio.wasPressed(HalGPIO::BTN_DOWN) || gpio.wasPressed(HalGPIO::BTN_RIGHT)) dy = 1;
+    }
     if (dx != 0 || dy != 0) move(dx, dy);
     const bool choose =
         (pressed & (INX_PAD_EAST | INX_PAD_NORTH | INX_PAD_START)) || gpio.wasPressed(HalGPIO::BTN_CONFIRM);
@@ -665,6 +716,7 @@ std::string Menu::run() {
         redraw_ = true;
       }
     }
+    GameSound::poll();
     if (decodeOneThumb()) redraw_ = true;
     if (redraw_ || signature() != drawnSignature_) draw();
     delay(kLoopMs);

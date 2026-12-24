@@ -37,7 +37,11 @@ void gbs_set_internal_reserve(const size_t bytes) { (void)bytes; }
 #define GBS_FAST_ALLOC(n) calloc(1, (n))
 #endif
 
-static gb_s* gb;
+static gb_s* gb;  // the open session, NULL when none
+/* The session's memory, allocated once (gbs_prealloc() or the first gbs_open()) and kept between
+ * games: freed and taken again around the menu, it came back split, and the core's hot buffers
+ * then landed in PSRAM (a game ran at 8 fps instead of 59). */
+static gb_s* gb_mem;
 static uint8_t* wram;
 static uint8_t* vram;
 /* The screen and the core's per-pixel tables are allocated at the first gbs_open() and kept, not
@@ -64,16 +68,26 @@ static CB_GameContext sound_context;
 static CB_GameScene sound_scene;
 static CB_GameScene* sound_scene_ref;  // audio_callback() takes the scene through a pointer
 
+bool gbs_prealloc(void) {
+  /* The busiest first: the core's state, then the screen and tables, video RAM, work RAM. */
+  if (!gb_mem) gb_mem = GBS_FAST_ALLOC(sizeof(gb_s));
+  if (!gbs_alloc_tables()) return false;
+  if (!vram) vram = GBS_FAST_ALLOC(VRAM_SIZE_CGB);
+  if (!wram) wram = GBS_FAST_ALLOC(WRAM_SIZE_CGB);
+  return gb_mem && wram && vram;
+}
+
 bool gbs_open(uint8_t* rom, const size_t rom_size, const bool sound) {
   gbs_close();
-  gb = GBS_FAST_ALLOC(sizeof(gb_s));
-  wram = GBS_FAST_ALLOC(WRAM_SIZE_CGB);
-  vram = GBS_FAST_ALLOC(VRAM_SIZE_CGB);
-  if (!gb || !wram || !vram || !gbs_alloc_tables()) {
+  if (!gbs_prealloc()) {
     playdate->system->logToConsole("out of memory");
-    gbs_close();
     return false;
   }
+  /* As fresh as the calloc'ed memory a first game gets. */
+  memset(gb_mem, 0, sizeof(gb_s));
+  memset(wram, 0, WRAM_SIZE_CGB);
+  memset(vram, 0, VRAM_SIZE_CGB);
+  gb = gb_mem;
   const bool color = (gb_get_models_supported(rom) & GB_SUPPORT_CGB) != 0;
   const enum gb_init_error_e ret = gb_init(gb, wram, vram, lcd, rom, rom_size, on_error, NULL, color);
   if (ret != GB_INIT_NO_ERROR && ret != GB_INIT_NO_ERROR_BUT_REQUIRES_CGB) {
@@ -115,12 +129,7 @@ void gbs_close(void) {
   sound_on = false;
   sound_scene_ref = NULL;
   if (gb && gb->gb_cart_ram) cb_free(gb->gb_cart_ram);
-  free(gb);
-  free(wram);
-  free(vram);
-  gb = NULL;
-  wram = NULL;
-  vram = NULL;
+  gb = NULL;  // its memory stays for the next game
 }
 
 bool gbs_is_color(void) { return gb && gb->is_cgb_mode; }

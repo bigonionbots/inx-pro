@@ -5,7 +5,8 @@
  * @brief Metalio game mode's settings on the card (/.system/gamemode.txt): the starting
  *        orientation, the game chooser's view, and the Bluetooth controllers chosen in its menu.
  *
- * A text file, one setting a line: "orientation=landscape", "view=grid", and up to
+ * A text file, one setting a line: "orientation=landscape", "view=grid", "sound=speaker" (off,
+ * speaker or headphones), "volume=60" (percent), and up to
  * INX_PAD_MAX_ALLOWED lines "pad=98:B6:E8:F8:38:D3 Gamepad". With no pad lines any gamepad in
  * pairing mode may connect.
  */
@@ -34,6 +35,14 @@ void setStartLandscape(bool landscape);
 /** The game chooser shows a list (true) or a grid of thumbnails (false). */
 bool listView();
 void setListView(bool list);
+
+/** Where game sound goes: nowhere, the board's speaker, or the Bluetooth headphones the reader paired. */
+enum class Sound : uint8_t { Off, Speaker, Headphones };
+Sound sound();
+void setSound(Sound sound);
+/** Game sound volume, 0-100. */
+int volume();
+void setVolume(int percent);
 
 const std::vector<Pad>& pads();
 /** Remembers a controller (its name updated if it is already there); false if the list is full. */

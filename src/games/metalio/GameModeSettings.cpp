@@ -11,7 +11,9 @@
 #include <SDCardManager.h>
 #include <inx_gamepad.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace GameModeSettings {
@@ -22,6 +24,8 @@ constexpr const char* kPath = "/.system/gamemode.txt";
 
 bool gLandscape = false;
 bool gListView = false;
+Sound gSound = Sound::Speaker;
+int gVolume = 60;
 std::vector<Pad> gPads;
 
 bool parseAddress(const char* text, uint8_t out[6]) {
@@ -38,6 +42,12 @@ void parseLine(char* line) {
     gLandscape = std::strcmp(line + 12, "landscape") == 0;
   } else if (std::strncmp(line, "view=", 5) == 0) {
     gListView = std::strcmp(line + 5, "list") == 0;
+  } else if (std::strncmp(line, "sound=", 6) == 0) {
+    gSound = std::strcmp(line + 6, "off") == 0          ? Sound::Off
+             : std::strcmp(line + 6, "headphones") == 0 ? Sound::Headphones
+                                                        : Sound::Speaker;
+  } else if (std::strncmp(line, "volume=", 7) == 0) {
+    gVolume = std::max(0, std::min(100, std::atoi(line + 7)));
   } else if (std::strncmp(line, "pad=", 4) == 0 && gPads.size() < INX_PAD_MAX_ALLOWED) {
     Pad pad;
     if (!parseAddress(line + 4, pad.address)) return;
@@ -52,6 +62,8 @@ void parseLine(char* line) {
 void load() {
   gLandscape = false;
   gListView = false;
+  gSound = Sound::Speaker;
+  gVolume = 60;
   gPads.clear();
   FsFile file = SdMan.open(kPath, O_RDONLY);
   if (!file) return;
@@ -66,6 +78,12 @@ bool save() {
   if (!file) return false;
   std::string text = std::string("orientation=") + (gLandscape ? "landscape" : "portrait") + "\n";
   text += std::string("view=") + (gListView ? "list" : "grid") + "\n";
+  text += std::string("sound=") +
+          (gSound == Sound::Off          ? "off"
+           : gSound == Sound::Headphones ? "headphones"
+                                         : "speaker") +
+          "\n";
+  text += "volume=" + std::to_string(gVolume) + "\n";
   for (const Pad& pad : gPads) text += "pad=" + addressText(pad.address) + " " + pad.name + "\n";
   const bool ok = file.write(reinterpret_cast<const uint8_t*>(text.data()), text.size()) == text.size();
   file.close();
@@ -76,6 +94,11 @@ bool startLandscape() { return gLandscape; }
 void setStartLandscape(const bool landscape) { gLandscape = landscape; }
 
 bool listView() { return gListView; }
+
+Sound sound() { return gSound; }
+void setSound(const Sound sound) { gSound = sound; }
+int volume() { return gVolume; }
+void setVolume(const int percent) { gVolume = std::max(0, std::min(100, percent)); }
 void setListView(const bool list) { gListView = list; }
 
 const std::vector<Pad>& pads() { return gPads; }

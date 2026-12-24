@@ -6,7 +6,9 @@ APU (MIT, see libs/minigb_apu/LICENSE) come with it.
 
 Kept, unmodified:
 - `libs/peanut_gb.h`, `libs/peanut_gb_core.h`, `libs/pgb/` (the emulator core, DMG and CGB)
-- `libs/minigb_apu/` (sound)
+- `libs/minigb_apu/` (sound), with one Inx change in `minigb_apu.c`: `FREQ_INC_REF` (its output
+  rate) can be set before it is included, with high-pass charge factors for 16000 Hz, so the
+  Metalio renders at its audio chip's fixed 16 kHz (`src/games/gb/GbApu.c`)
 
 Not kept: the Playdate app itself (`src/`, UI, scenes, file handling) and the other libraries.
 

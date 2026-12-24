@@ -25,6 +25,7 @@
 #include "GameMenu.h"
 #include "GameModeSettings.h"
 #include "GameScreen.h"
+#include "GameSound.h"
 #include "ScanVideo.h"
 #include "games/GameBoyControls.h"
 #include "games/gb/GbSession.h"
@@ -130,6 +131,28 @@ void textCentered(const int cx, const int cy, const char* s, const GameScreen::F
   GameScreen::textCentered(font, cx, cy, s);
 }
 
+// Volume, while the game has sound: the board's volume keys (the side rocker) set it, and the
+// level is shown in the top bar's free left end (portrait) or under Rotate (landscape).
+bool gVolumeShown = false;  // this game has sound
+Box volumeLevelBox() {
+  return gLandscape ? Box{kLandExit.x, 16 + 3 * BAR_H, BUTTON_W, BAR_H - 16} : Box{8, 8, 140, BAR_H - 16};
+}
+
+void drawVolume() {
+  if (!gVolumeShown) return;
+  const Box level = volumeLevelBox();
+  fillRect(level.x, level.y, level.w, level.h, false);
+  char text[16];
+  std::snprintf(text, sizeof(text), "Vol %d%%", GameModeSettings::volume());
+  textCentered(level.x + level.w / 2, level.y + level.h / 2, text, GameScreen::Font::Small);
+}
+
+/**
+ * The volume rocker, which the SDK reports as BTN_UP/BTN_DOWN like the PREV/NEXT keys below the
+ * screen (A and B here): pressedVolumeKey() names the key that started the latest press.
+ */
+bool volumeKeyHeld() { return gpio.pressedVolumeKey() != HalGPIO::VolumeKey::None; }
+
 void drawControls() {
   const Box exit = exitButton();
   frameRect(exit.x, exit.y, exit.w, exit.h);
@@ -140,6 +163,7 @@ void drawControls() {
   const Box rotate = rotateButton();
   frameRect(rotate.x, rotate.y, rotate.w, rotate.h);
   textCentered(rotate.x + rotate.w / 2, rotate.y + rotate.h / 2, "Rotate", GameScreen::Font::Small);
+  drawVolume();
 
   if (gLandscape) {  // a gamepad has the controls
     frameRect(kLandLcdX - 4, kLandLcdY - 4, LCD_W + 8, LCD_H + 8, 2);
@@ -424,20 +448,34 @@ void play(const std::string& romPath) {
     INX_SERIAL.printf("[GAMEMODE] could not read the ROM\n");
     return;
   }
-  if (!gbs_open(rom, romSize, false)) {
+  GameSound::waitForChip();  // a game picked within a second of game mode starting
+  if (!gbs_open(rom, romSize, GameSound::enabled())) {
     INX_SERIAL.printf("[GAMEMODE] the core rejected the ROM\n");
     free(rom);
     return;
   }
   const std::string save = savePathFor(romPath);
   loadSave(save);
-  INX_SERIAL.printf("[GAMEMODE] %s, %u KB, %d scans per change, internal RAM free %u (largest %u)\n",
+  INX_SERIAL.printf("[GAMEMODE] %s, %u KB, %d scans per change, internal RAM free %u (largest %u, DMA %u)\n",
                     gbs_is_color() ? "Game Boy Color" : "Game Boy", static_cast<unsigned>(romSize / 1024), kPasses,
                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
-                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)));
 
+  gVolumeShown = GameSound::enabled();
   setLayout(GameModeSettings::startLandscape());
   ScanVideo::clean();  // from the menu: a full clearing refresh
+  GameSound::startGame();
+  bool volumeChanged = false;
+  auto changeVolume = [&volumeChanged](const int step) {
+    if (!gVolumeShown) return;
+    GameModeSettings::setVolume(GameModeSettings::volume() + step);
+    GameSound::apply();
+    volumeChanged = true;
+    INX_SERIAL.printf("[GAMEMODE] volume %d%%\n", GameModeSettings::volume());
+    drawVolume();
+    ScanVideo::markRows(0, ScanVideo::HEIGHT - 1);
+  };
 
   bool cartWritten = false;
   uint32_t lastCartWrite = 0;
@@ -467,6 +505,10 @@ void play(const std::string& romPath) {
       ++statsInputs;
       lastInput = millis();
       if (gpio.wasPressed(HalGPIO::BTN_POWER)) break;
+      if (volumeKeyHeld()) {
+        if (gpio.wasPressed(HalGPIO::BTN_UP)) changeVolume(10);
+        if (gpio.wasPressed(HalGPIO::BTN_DOWN)) changeVolume(-10);
+      }
       int tx = 0;
       int ty = 0;
       if (touchAt(true, tx, ty)) {
@@ -506,8 +548,8 @@ void play(const std::string& romPath) {
     if (now - nextFrame > kMaxLagUs) nextFrame = now - kMaxLagUs;
 
     uint8_t buttons = 0;
-    if (gpio.isPressed(HalGPIO::BTN_UP)) buttons |= GBS_A;
-    if (gpio.isPressed(HalGPIO::BTN_DOWN)) buttons |= GBS_B;
+    if (gpio.isPressed(HalGPIO::BTN_UP) && !volumeKeyHeld()) buttons |= GBS_A;  // PREV / NEXT, not the rocker
+    if (gpio.isPressed(HalGPIO::BTN_DOWN) && !volumeKeyHeld()) buttons |= GBS_B;
     if (gpio.isPressed(HalGPIO::BTN_CONFIRM)) buttons |= GBS_START;
     if (gpio.isPressed(HalGPIO::BTN_BACK)) buttons |= GBS_SELECT;
     buttons |= touchButtons();
@@ -516,6 +558,7 @@ void play(const std::string& romPath) {
 
     const int64_t started = esp_timer_get_time();
     gbs_run_frame();
+    GameSound::frame(kFrameUs);
     statsEmuUs += static_cast<uint32_t>(esp_timer_get_time() - started);
     nextFrame += kFrameUs;
     ++statsFrames;
@@ -568,6 +611,8 @@ void play(const std::string& romPath) {
   }
 
   if (cartWritten) writeSave(save);
+  if (volumeChanged) GameModeSettings::save();
+  GameSound::stopGame();
   gbs_close();
   free(rom);
   INX_SERIAL.printf("[GAMEMODE] back to the menu\n");
@@ -589,6 +634,9 @@ void run() {
   // Bluetooth needs a few KB more as a pad connects and while it reports: past that, the core's
   // buffers go to PSRAM (slower) rather than leave the controller short.
   if (inx_gamepad_state() != INX_PAD_STATE_OFF) gbs_set_internal_reserve(kBluetoothReserve);
+  // The audio chip takes its I2S DMA buffers (DMA-capable internal RAM) as it comes up; the
+  // emulator's buffers are taken at the first game, after it, and kept for every later game.
+  GameSound::begin();
   buildNibbles();
 
   for (;;) {

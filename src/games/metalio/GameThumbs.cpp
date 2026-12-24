@@ -155,7 +155,9 @@ Thumb decodeNow(const std::string& picture, const int boxW, const int boxH) {
 // stbi__parse_png_file), more than game mode's whole 8 KB loop task stack: every PNG header read or
 // decode ran the stack down into the heap below it (heap corruption, then a crash as a game started;
 // the S31's stack guard did not catch it). So each picture is decoded on a short-lived task with
-// room for it, while the caller waits.
+// room for it, while the caller waits. Its stack is in PSRAM: internal RAM in game mode goes to
+// Bluetooth, the emulator and the audio chip, and may not have 16 KB in one piece. (The task only
+// reads the card and decodes: nothing that needs an internal stack, such as a flash write.)
 constexpr uint32_t kDecodeStackBytes = 16 * 1024;
 
 struct DecodeJob {
@@ -170,17 +172,28 @@ void decodeTask(void* argument) {
   auto* job = static_cast<DecodeJob*>(argument);
   job->out = decodeNow(*job->picture, job->boxW, job->boxH);
   xTaskNotifyGive(job->waiter);  // the job lives on the waiter's stack: not touched after this
-  vTaskDelete(nullptr);
+  vTaskSuspend(nullptr);         // the waiter deletes this task and frees its memory
 }
 
 Thumb decode(const std::string& picture, const int boxW, const int boxH) {
+  auto* stack = static_cast<StackType_t*>(heap_caps_malloc(kDecodeStackBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  auto* tcb = static_cast<StaticTask_t*>(heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   DecodeJob job{&picture, boxW, boxH, Thumb{}, xTaskGetCurrentTaskHandle()};
-  if (xTaskCreatePinnedToCore(decodeTask, "game_thumb", kDecodeStackBytes, &job, uxTaskPriorityGet(nullptr), nullptr,
-                              xPortGetCoreID()) != pdPASS) {
+  // Same core and priority as the caller: the task cannot run while the caller deletes it.
+  TaskHandle_t task = stack && tcb
+                          ? xTaskCreateStaticPinnedToCore(decodeTask, "game_thumb", kDecodeStackBytes, &job,
+                                                          uxTaskPriorityGet(nullptr), stack, tcb, xPortGetCoreID())
+                          : nullptr;
+  if (!task) {
+    heap_caps_free(stack);
+    heap_caps_free(tcb);
     INX_SERIAL.printf("[GAMEMODE] no memory to decode the thumbnail %s\n", picture.c_str());
     return Thumb{};
   }
   ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+  vTaskDelete(task);  // static: nothing is left for the idle task to free
+  heap_caps_free(stack);
+  heap_caps_free(tcb);
   return job.out;
 }
 

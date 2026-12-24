@@ -195,8 +195,11 @@ static void apu_gain_fill(uint16_t* gain, uint32_t a_q16, uint32_t b_q16, uint16
 #define VOL_INIT_MAX (INT16_MAX / 8)
 #define VOL_INIT_MIN (INT16_MIN / 8)
 
-/* Fixed timing reference, independent of output sample rate. */
+/* Fixed timing reference, independent of output sample rate. Inx: overridable, so the Metalio
+ * renders at its audio chip's 16 kHz rather than resampling 44.1 kHz (GbApu.c). */
+#ifndef FREQ_INC_REF
 #define FREQ_INC_REF 44100
+#endif
 
 #define MAX_CHAN_VOLUME 15
 
@@ -206,7 +209,12 @@ static const int16_t get_charge_factors_q15[2][3] = {{32637, 32507, 32378}, {296
 #else
 
 /* Factors: base^(DMG_CLOCK_FREQ / sample_rate); DMG base 0.999958, CGB 0.998943. */
+#if FREQ_INC_REF == 16000
+/* Inx: the same formula at 16000, 8000 and 5333 Hz. */
+static const float get_charge_factors[2][3] = {{0.9891f, 0.9782f, 0.9675f}, {0.7579f, 0.5744f, 0.4353f}};
+#else
 static const float get_charge_factors[2][3] = {{0.996f, 0.992f, 0.988f}, {0.904f, 0.818f, 0.739f}};
+#endif
 
 static inline int16_t clamp16(float s)
 {

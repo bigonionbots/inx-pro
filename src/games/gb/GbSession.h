@@ -34,8 +34,8 @@ enum {
   GBS_DOWN = 1 << 7,
 };
 
-/** gbs_render_audio() output rate. */
-#define GBS_AUDIO_RATE 44100
+/** gbs_render_audio() output rate: the Metalio's audio chip's (the APU renders at it directly). */
+#define GBS_AUDIO_RATE 16000
 
 /** Internal RAM the core leaves free when it allocates (it uses PSRAM past that); 0 by default. */
 void gbs_set_internal_reserve(size_t bytes);
@@ -47,6 +47,11 @@ void gbs_set_internal_reserve(size_t bytes);
  * the core rejects the ROM.
  */
 bool gbs_open(uint8_t* rom, size_t rom_size, bool sound);
+/**
+ * Allocates the session's memory now (gbs_open() does it otherwise), placed by the internal
+ * reserve, and keeps it for every later game. Call it before other users take internal RAM.
+ */
+bool gbs_prealloc(void);
 void gbs_close(void);
 bool gbs_is_color(void);
 /** Cartridge RAM (battery saves). Size 0 when the cartridge has none. */
