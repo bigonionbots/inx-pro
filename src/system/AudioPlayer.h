@@ -212,6 +212,14 @@ bool keepAwake();
 void service();
 /** Before deep sleep: saves progress and stops the stream. */
 void shutdown();
+/**
+ * Before a deliberate restart (leaving a story restarts the reader): saves progress, stops the
+ * stream and the output (so it does not crackle), and notes a book on the card, and whether it was
+ * playing, for resumeAfterRestart(). A stream from a server, music or narration is only stopped.
+ */
+void prepareRestart();
+/** At boot: reopens the book prepareRestart() noted, playing or paused as it was. Once. Main loop. */
+void resumeAfterRestart();
 
 }  // namespace AudioPlayer
 

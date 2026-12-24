@@ -2277,6 +2277,45 @@ void shutdown() {
   stopStream();
 }
 
+namespace {
+constexpr uint32_t RESUME_MAGIC = 0x5E5A0B00;
+RTC_NOINIT_ATTR uint32_t resumeMagic;  // survives esp_restart(), not a power cut
+RTC_NOINIT_ATTR uint8_t resumeFolder;
+RTC_NOINIT_ATTR uint8_t resumePaused;
+RTC_NOINIT_ATTR char resumePath[256];
+RTC_NOINIT_ATTR char resumeTitle[128];
+}  // namespace
+
+void prepareRestart() {
+  resumeMagic = 0;
+  if (!isOpen) return;
+  const bool onCard = !remote && !readAloud && !music && !book.path.empty() && book.path.size() < sizeof(resumePath);
+  const bool wasPaused = paused || finished;
+  AudioModule::logf("Player: restarting, %s", onCard ? (wasPaused ? "reopens paused" : "plays on after") : "stopped");
+  if (onCard) {
+    snprintf(resumePath, sizeof(resumePath), "%s", book.path.c_str());
+    snprintf(resumeTitle, sizeof(resumeTitle), "%s", book.title.c_str());
+    resumeFolder = book.folder ? 1 : 0;
+    resumePaused = wasPaused ? 1 : 0;
+  }
+  stop();
+  AudioModule::shutdown();  // the output stops now, not when the sender gets to it (or never)
+  if (onCard) resumeMagic = RESUME_MAGIC;
+}
+
+void resumeAfterRestart() {
+  if (resumeMagic != RESUME_MAGIC) return;
+  resumeMagic = 0;
+  resumePath[sizeof(resumePath) - 1] = '\0';
+  resumeTitle[sizeof(resumeTitle) - 1] = '\0';
+  RecentAudiobook recent;
+  recent.path = resumePath;
+  recent.title = resumeTitle;
+  recent.folder = resumeFolder != 0;
+  const bool ok = openRecent(recent, resumePaused != 0);
+  AudioModule::logf("Player: after the restart, %s %s", ok ? "reopened" : "could not reopen", resumeTitle);
+}
+
 }  // namespace AudioPlayer
 
 #endif  // INX_HAS_AUDIO_MODULE

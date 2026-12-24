@@ -15,6 +15,9 @@
 #include "activity/page/SubPage.h"
 #include "activity/util/KeyboardEntryActivity.h"
 #include "games/interactive/IfEngine.h"
+#if INX_HAS_AUDIO_MODULE
+#include "system/AudioPlayer.h"
+#endif
 #include "system/Fonts.h"
 #include "system/MappedInputManager.h"
 #include "util/SdIoMutex.h"
@@ -141,6 +144,9 @@ void IfPlayActivity::sendCommand(const std::string& text) {
 }
 
 void IfPlayActivity::finishLeaving() {
+#if INX_HAS_AUDIO_MODULE
+  AudioPlayer::prepareRestart();  // a book playing stops cleanly here and plays on after the restart
+#endif
   if (otherOpen) IfEngine::restartIntoStory(storyPath, title);  // switching: into the one asked for
   IfEngine::restartIntoStories();
 }

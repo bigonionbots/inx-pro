@@ -29,6 +29,9 @@ extern void onGoToHome();
 extern void onGoToStories();
 extern void onPlayStory(const std::string& path, const std::string& title);
 #endif
+#if INX_HAS_AUDIO_MODULE
+#include "system/AudioPlayer.h"
+#endif
 extern void openReaderFromCallback(const std::string& path, std::function<void()> returnToCaller);
 extern bool sdCardAvailable;
 extern HalDisplay display;
@@ -77,6 +80,9 @@ void BootActivity::onEnter() {
  */
 void BootActivity::loop() {
   if (bootComplete) {
+#if INX_HAS_AUDIO_MODULE
+    AudioPlayer::resumeAfterRestart();  // a book that was playing before a story's restart
+#endif
 #if INX_HAS_IF
     // Back from a story (leaving one restarts the reader): to the Stories list.
     if (IfEngine::takeReturnToStories()) {
