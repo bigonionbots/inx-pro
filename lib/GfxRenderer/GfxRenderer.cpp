@@ -8,6 +8,7 @@
 #include <Utf8.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
@@ -16,6 +17,8 @@
 
 #if defined(ARDUINO_ARCH_ESP32)
 #include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #endif
 
 #include "../../src/system/ScreenComponents.h"
@@ -484,12 +487,33 @@ void GfxRenderer::invertRect(const DisplayRegion& region) const {
 }
 
 namespace {
-// FullHeightScope: per task, so a bar drawing its rows never changes the height another task lays out in.
+// FullHeightScope: per task, so a bar drawing its rows never changes the height another task lays
+// out in. The task that holds the scope is recorded (scopes nest; the bar's are taken under the
+// display lock, so one task at a time). It was a thread_local flag, and on the Metalio the main
+// loop's copy was found stuck on (every screen laid out at full height, under the audio bar)
+// with no scope open: a task handle compared here does not depend on that storage.
+#ifdef SIMULATOR
 thread_local bool tFullHeight = false;
+bool inFullHeightScope() { return tFullHeight; }
+#else
+std::atomic<void*> gFullHeightOwner{nullptr};
+void* currentTask() { return static_cast<void*>(xTaskGetCurrentTaskHandle()); }
+bool inFullHeightScope() {
+  void* const owner = gFullHeightOwner.load();
+  return owner != nullptr && owner == currentTask();
+}
+#endif
 }  // namespace
 
+#ifdef SIMULATOR
 GfxRenderer::FullHeightScope::FullHeightScope() : previous(tFullHeight) { tFullHeight = true; }
 GfxRenderer::FullHeightScope::~FullHeightScope() { tFullHeight = previous; }
+#else
+GfxRenderer::FullHeightScope::FullHeightScope() : previousOwner(gFullHeightOwner.load()) {
+  gFullHeightOwner.store(currentTask());
+}
+GfxRenderer::FullHeightScope::~FullHeightScope() { gFullHeightOwner.store(previousOwner); }
+#endif
 
 void GfxRenderer::paintOverlay() const {
   if (!overlayPainter || bottomReserve <= 0 || renderMode != BW) return;
@@ -569,7 +593,7 @@ int GfxRenderer::getScreenWidth() const {
 
 int GfxRenderer::getScreenHeight() const {
   const int full = getFullScreenHeight();
-  if (bottomReserve <= 0 || tFullHeight) return full;
+  if (bottomReserve <= 0 || inFullHeightScope()) return full;
   return full - bottomReserve;
 }
 

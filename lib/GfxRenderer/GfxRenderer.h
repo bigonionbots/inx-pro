@@ -155,7 +155,11 @@ class GfxRenderer {
     FullHeightScope& operator=(const FullHeightScope&) = delete;
 
    private:
+#ifdef SIMULATOR
     bool previous;
+#else
+    void* previousOwner;  // the task that held the scope before this one (nested scopes)
+#endif
   };
   /** Holds the display between a frame's drawing and its refresh (the bar updates its rows alone). */
   std::unique_lock<std::recursive_mutex> lockDisplay() const { return std::unique_lock<std::recursive_mutex>(displayMutex); }
