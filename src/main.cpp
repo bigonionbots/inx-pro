@@ -79,6 +79,7 @@ void metalioWifiPreinit();
 #include "games/PanelScanTest.h"
 #include "games/metalio/ControllerTest.h"
 #include "games/metalio/GameModeMetalio.h"
+#include "games/metalio/GameAudioStopActivity.h"
 #endif
 #include "activity/settings/PuzzleActivity.h"
 #endif
@@ -544,6 +545,19 @@ void onGoToGames() {
 /** Games -> Game Boy: the ROMs in /Games; back returns to Games. */
 void onGoToGameBoy() {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Game mode restarts into its own loop, which does not run the player: an audiobook or music that
+  // is loaded (playing or paused) stops first, once the user says so.
+  const AudioPlayer::View audio = AudioPlayer::view();
+  if (audio.open) {
+    switchTo<GameAudioStopActivity>(
+        render, input, audio.title,
+        [] {
+          AudioPlayer::stop();  // saves the place
+          GameModeMetalio::launch();
+        },
+        [] { onGoToGames(); });
+    return;
+  }
   GameModeMetalio::launch();  // restarts into game mode, which has its own menu and game chooser
 #else
   switchTo<GameBoyActivity>(render, input, [] { onGoToGames(); });
