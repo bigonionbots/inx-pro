@@ -498,8 +498,10 @@ bool inFullHeightScope() { return tFullHeight; }
 #else
 std::atomic<void*> gFullHeightOwner{nullptr};
 void* currentTask() { return static_cast<void*>(xTaskGetCurrentTaskHandle()); }
+// getScreenHeight() runs per pixel (drawPixel's clip): with no scope open, as nearly always, this
+// is one relaxed load; the task is looked up only while a scope is open somewhere.
 bool inFullHeightScope() {
-  void* const owner = gFullHeightOwner.load();
+  void* const owner = gFullHeightOwner.load(std::memory_order_relaxed);
   return owner != nullptr && owner == currentTask();
 }
 #endif
