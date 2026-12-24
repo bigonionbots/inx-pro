@@ -410,10 +410,12 @@ void setLayout(const bool landscape) {
   ScanVideo::markRows(0, ScanVideo::HEIGHT - 1);
 }
 
+/** Internal RAM, with the part of it that is the S31's LP RAM (slow: see GbSession.c) apart. */
 void logRam(const char* step) {
-  INX_SERIAL.printf("[GAMEMODE] %s: internal RAM %u free (largest %u)\n", step,
+  INX_SERIAL.printf("[GAMEMODE] %s: internal RAM %u free (largest %u), of it LP RAM %u\n", step,
                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
-                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_RTCRAM)));
 }
 
 /**
@@ -423,6 +425,9 @@ void logRam(const char* step) {
 void startGamepad() {
   constexpr uint32_t kStartMs = 5000;
   logRam("before Bluetooth");
+  // LE pads too (8BitDo's Ultimate 2 Wireless and others are LE only): the controller's LE side is
+  // already up, with room for one connection (btstack_port_esp32.c).
+  inx_gamepad_set_le(true);
   // Core 0 beside the controller's own task; above the Arduino loop, below Wi-Fi-class tasks.
   if (!inx_gamepad_start(0, 5)) {
     INX_SERIAL.printf("[GAMEMODE] Bluetooth task could not start\n");
@@ -468,6 +473,7 @@ void play(const std::string& romPath) {
     return;
   }
   GameSound::waitForChip();  // a game picked within a second of game mode starting
+  logRam("before the emulator");
   if (!gbs_open(rom, romSize, GameSound::enabled())) {
     INX_SERIAL.printf("[GAMEMODE] the core rejected the ROM\n");
     free(rom);

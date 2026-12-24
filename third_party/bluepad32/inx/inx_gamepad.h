@@ -49,6 +49,13 @@ typedef enum {
  */
 bool inx_gamepad_start(int core, unsigned priority);
 
+/**
+ * Bluetooth LE gamepads (searched and connected beside Classic ones) on or off. Read as Bluetooth
+ * starts: call before inx_gamepad_start(). Kept by Bluepad32 in NVS ("ble_enabled"), written only
+ * when it changes.
+ */
+void inx_gamepad_set_le(bool on);
+
 inx_pad_state_t inx_gamepad_state(void);
 
 /** INX_PAD_* bits held now. The left stick also sets the d-pad bits. */

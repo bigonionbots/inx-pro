@@ -33,8 +33,8 @@ RAM, not ~80 KB).
 - `bluepad32/src/include/uni_config.h`, `bt/uni_bt_bredr.c`, `bt/uni_bt_sdp.c`: the ESP32-S31 is
   a dual-mode target too.
 - `btstack/port/esp32/btstack_port_esp32.c`: asks the S31 controller for Classic before
-  `esp_bt_controller_init()`; its HCI buffers are in PSRAM; the unused LE side gets 1 connection and
-  4 ACL buffers; internal RAM is logged at each step of the controller's start.
+  `esp_bt_controller_init()`; its HCI buffers are in PSRAM; the LE side gets 1 connection and
+  4 ACL buffers (game mode turns LE gamepads on: `inx_gamepad_set_le()`); internal RAM is logged at each step of the controller's start.
 - `bluepad32/src/bt/uni_bt_setup.c`: on the S31 the HCI event filters are cleared rather than set to
   "inquiry results from peripherals only": the controller's inquiry filter is off
   (`inq_filter_en = 0`), and with the filter set it reported no inquiry results at all.

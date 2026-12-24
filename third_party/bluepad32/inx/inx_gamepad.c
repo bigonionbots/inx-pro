@@ -13,6 +13,7 @@
 #include <string.h>
 #include <uni.h>
 
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -34,6 +35,14 @@ static atomic_bool s_choosing;
 static inx_pad_found_t s_found[INX_PAD_MAX_FOUND];
 static atomic_uint s_found_count;
 static bd_addr_t s_last_ignored;
+
+/** Internal RAM now, for game mode's budget (an LE pad took far more than a Classic one). */
+static void log_ram(const char* step) {
+  printf("[inx pad] %s: internal RAM %u free (largest %u, DMA %u)\n", step,
+         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+         (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA));
+}
 
 static bool pad_allowed(const bd_addr_t addr) {
   const unsigned count = atomic_load(&s_allowed_count);
@@ -109,7 +118,14 @@ static void pause_search(void) {
 
 static uni_error_t pad_on_device_discovered(bd_addr_t addr, const char* name, uint16_t cod, uint8_t rssi) {
   // Only peripherals (keyboards, mice, gamepads): the S31 has no inquiry filter (uni_bt_setup.c).
-  if ((cod & UNI_BT_COD_MAJOR_MASK) != UNI_BT_COD_MAJOR_PERIPHERAL) return UNI_ERROR_IGNORE_DEVICE;
+  if ((cod & UNI_BT_COD_MAJOR_MASK) != UNI_BT_COD_MAJOR_PERIPHERAL) {
+    if (memcmp(s_last_ignored, addr, 6) != 0) {  // once per device in a row: inquiry repeats
+      memcpy(s_last_ignored, addr, 6);
+      printf("[inx pad] ignoring %s '%s': class 0x%04x is not a peripheral\n", bd_addr_to_str(addr), name ? name : "",
+             cod);
+    }
+    return UNI_ERROR_IGNORE_DEVICE;
+  }
   // A keyboard alone is not a gamepad (some pads report keyboard plus gamepad; those pass).
   if ((cod & UNI_BT_COD_MINOR_MASK) == UNI_BT_COD_MINOR_KEYBOARD) {
     printf("[inx pad] ignoring keyboard\n");
@@ -127,12 +143,14 @@ static uni_error_t pad_on_device_discovered(bd_addr_t addr, const char* name, ui
     return UNI_ERROR_IGNORE_DEVICE;
   }
   printf("[inx pad] found %s '%s' (class 0x%04x)\n", bd_addr_to_str(addr), name ? name : "", cod);
+  log_ram("found");
   pause_search();
   return UNI_ERROR_SUCCESS;
 }
 
 static void pad_on_device_connected(uni_hid_device_t* d) {
   printf("[inx pad] connected %s\n", bd_addr_to_str(d->conn.btaddr));
+  log_ram("connected");
 }
 
 static void pad_on_device_disconnected(uni_hid_device_t* d) {
@@ -152,6 +170,7 @@ static uni_error_t pad_on_device_ready(uni_hid_device_t* d) {
   strncpy(s_name, d->name, sizeof(s_name) - 1);
   s_name[sizeof(s_name) - 1] = 0;
   printf("[inx pad] ready '%s' (type %d)\n", d->name, d->controller_type);
+  log_ram("ready");
   atomic_store(&s_state, INX_PAD_STATE_CONNECTED);
   // One gamepad is enough; stop inquiry so it does not take radio time from the reports.
   if (!atomic_load(&s_choosing)) uni_bt_stop_scanning_unsafe();
@@ -222,6 +241,11 @@ static void pad_task(void* arg) {
   vTaskDelete(NULL);
 }
 
+void inx_gamepad_set_le(bool on) {
+  if (uni_bt_le_is_enabled() != on) uni_bt_le_set_enabled(on);
+  printf("[inx pad] LE gamepads %s\n", on ? "on" : "off");
+}
+
 bool inx_gamepad_start(int core, unsigned priority) {
   if (atomic_exchange(&s_started, true)) return true;
   printf("[inx pad] start (state %u)\n", atomic_load(&s_state));
@@ -256,6 +280,7 @@ void inx_gamepad_set_allowed(const uint8_t (*addresses)[6], size_t count) {
 }
 
 void inx_gamepad_choose(bool on) {
+  printf("[inx pad] choosing %s\n", on ? "on: searching for any controller" : "off");
   if (on) atomic_store(&s_found_count, 0);
   atomic_store(&s_choosing, on);
   if (atomic_load(&s_state) == INX_PAD_STATE_OFF) return;
