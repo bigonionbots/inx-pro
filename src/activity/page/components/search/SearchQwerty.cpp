@@ -44,6 +44,10 @@ Geometry geometry(const GfxRenderer& renderer, const int top, const int bottom) 
   value.width = renderer.getScreenWidth() - margin * 2;
   value.keyWidth = std::max(1, (value.width - gap * (columns - 1)) / columns);
   value.keyHeight = value.keyWidth + 12;
+  // Keys are sized from the width; in landscape (and above the audio bar) that is taller than the
+  // room between `top` and `bottom`, so the keys get shorter rather than run past `bottom`.
+  const int room = (bottom - top - gap * (rows - 1)) / rows;
+  if (room > 0 && value.keyHeight > room) value.keyHeight = room;
   const int keyboardHeight = value.keyHeight * rows + gap * (rows - 1);
   value.top = std::max(top, bottom - keyboardHeight);
   return value;
@@ -129,7 +133,7 @@ char displayCharacter(const State& state, const char value) {
 
 void append(std::string& value, const char character) { value.push_back(character); }
 
-}
+}  // namespace
 
 int height(const GfxRenderer& renderer) {
   const int width = renderer.getScreenWidth() - margin * 2;
@@ -157,8 +161,7 @@ void render(const GfxRenderer& renderer, const int top, const int bottom, const 
 
   const char* lower = bottomKeys(state);
   const int count = static_cast<int>(std::strlen(lower));
-  const int actionWidth = std::max(value.keyWidth,
-                                   (value.width - count * value.keyWidth - gap * (count + 1)) / 2);
+  const int actionWidth = std::max(value.keyWidth, (value.width - count * value.keyWidth - gap * (count + 1)) / 2);
   const int y = rowY(value, 2);
   int x = value.left;
   if (state.mode == Mode::Letters) {
@@ -240,8 +243,7 @@ bool tap(const GfxRenderer& renderer, const int top, const int bottom, const int
   if (row == 2) {
     const char* keys = bottomKeys(state);
     const int count = static_cast<int>(std::strlen(keys));
-    const int actionWidth = std::max(layout.keyWidth,
-                                     (layout.width - count * layout.keyWidth - gap * (count + 1)) / 2);
+    const int actionWidth = std::max(layout.keyWidth, (layout.width - count * layout.keyWidth - gap * (count + 1)) / 2);
     const int deleteX = layout.left + actionWidth + gap + count * (layout.keyWidth + gap);
     if (tapX < layout.left + actionWidth) {
       if (state.mode == Mode::Letters) {
@@ -323,4 +325,4 @@ bool consumeCollapse(State& state) {
   return collapse;
 }
 
-}
+}  // namespace SearchKeyboardLayout::Qwerty

@@ -17,7 +17,12 @@
 #include "system/MappedInputManager.h"
 #include "state/SystemSetting.h"
 
+
 namespace {
+// The text box, and the QWERTY keys below it (render() and the taps in loop() use the same top).
+constexpr int kInputY = 82;
+constexpr int kInputH = 56;
+constexpr int kQwertyTop = kInputY + kInputH + 22;
 constexpr int BOTTOM_MARGIN = 0;
 constexpr int PAGE_MARGIN = 18;
 constexpr int MAX_KEY_COLUMNS = 10;
@@ -287,7 +292,7 @@ void KeyboardEntryActivity::loop() {
       if (!isNumpadLayout()) {
         const std::string previous = text;
         const bool handled =
-            SearchKeyboardLayout::Qwerty::tap(renderer, 140, pageHeight, tapX, tapY, qwerty_, text);
+            SearchKeyboardLayout::Qwerty::tap(renderer, kQwertyTop, pageHeight, tapX, tapY, qwerty_, text);
         if (maxLength > 0 && text.length() > maxLength) {
           text = previous;
         }
@@ -477,9 +482,9 @@ void KeyboardEntryActivity::render() const {
   displayText += "_";
 
   const int inputX = PAGE_MARGIN;
-  const int inputY = 82;
+  const int inputY = kInputY;
   const int inputW = pageWidth - PAGE_MARGIN * 2;
-  constexpr int inputH = 56;
+  constexpr int inputH = kInputH;
   renderer.rectangle.render(inputX, inputY, inputW, inputH, true, true);
 
   std::string inputLine = renderer.text.truncate(inputFont, displayText.c_str(), inputW - 24);
@@ -495,7 +500,7 @@ void KeyboardEntryActivity::render() const {
   }
 
   if (!isNumpadLayout()) {
-    SearchKeyboardLayout::Qwerty::render(renderer, inputY + inputH + 22, pageHeight, qwerty_);
+    SearchKeyboardLayout::Qwerty::render(renderer, kQwertyTop, pageHeight, qwerty_);
     const unsigned long drawDoneAt = millis();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     INX_SERIAL.printf("[%lu] [KEYBOARD] qwerty draw=%lums refresh=%lums\n", millis(),
