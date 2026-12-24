@@ -76,8 +76,6 @@ void metalioWifiPreinit();
 #include "activity/settings/GamesMenuActivity.h"
 #if INX_HAS_GAMES
 #include "games/GameBoyActivity.h"
-#include "games/PanelScanTest.h"
-#include "games/metalio/ControllerTest.h"
 #include "games/metalio/GameModeMetalio.h"
 #include "games/metalio/GameAudioStopActivity.h"
 #endif
@@ -916,19 +914,11 @@ void setup() {
 
   MARK_BOOT_RAM("sd+gpio");
 #if INX_HAS_GAMES && FREEINK_DEVICE_METALIO_EINK4_PLUS
-  // Game mode and the panel scan experiment own the panel themselves, so they run before the SDK
-  // display starts.
+  // Game mode owns the panel itself, so it runs before the SDK display starts.
   if (GameModeMetalio::pending()) GameModeMetalio::run();
-  if (PanelScanTest::pending()) PanelScanTest::run();
-  if (sdCardAvailable) PanelScanTest::printPreviousResults();
 #endif
   setupDisplayAndFonts();
   MARK_BOOT_RAM("display+fonts");
-#if INX_HAS_GAMES && FREEINK_DEVICE_METALIO_EINK4_PLUS
-  // The controller experiment needs the display, and the internal RAM Wi-Fi and audio take below.
-  if (ControllerTest::pending()) ControllerTest::run(renderer, gpio);
-  if (sdCardAvailable) ControllerTest::printPreviousResults();
-#endif
 
 #if INX_HAS_AUDIO_MODULE
   // malloc() keeps blocks under 4 KB (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL) in internal RAM. A long
