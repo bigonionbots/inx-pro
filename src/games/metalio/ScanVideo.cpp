@@ -62,6 +62,22 @@ std::atomic<uint32_t> gScans{0};
 std::atomic<uint64_t> gPrepareUs{0};
 std::atomic<int> gRestMs{1};
 
+// The rails drop after this long with nothing to drive (a paused game, the menu), as the reader's
+// do after a frame: held on, the glass sat at VCOM for whole sessions, and the page left afterwards
+// went grey and kept darkening. Back on (~85 ms) for the next scan.
+constexpr int64_t kPowerHoldUs = 1000 * 1000;
+bool gPowered = false;  // the scan task's, and stop()'s once it has ended
+
+void powerOn() {
+  if (!gPowered) epd_poweron();
+  gPowered = true;
+}
+
+void powerOff() {
+  if (gPowered) epd_poweroff();
+  gPowered = false;
+}
+
 void* psram(const size_t bytes) { return heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 
 /** Updates row `r`'s drive codes for the next scan; true if any of its pixels is driven in it. */
@@ -110,8 +126,13 @@ void doClean() {
 }
 
 void scanTask(void*) {
+  int64_t idleSince = esp_timer_get_time();
   while (gRunning.load()) {
-    if (gCleanRequested.exchange(false)) doClean();
+    if (gCleanRequested.exchange(false)) {
+      powerOn();
+      doClean();
+      idleSince = esp_timer_get_time();
+    }
     const int64_t started = esp_timer_get_time();
     bool any = false;
     for (int r = 0; r < HEIGHT; ++r) {
@@ -121,19 +142,26 @@ void scanTask(void*) {
       }
       gMarked[r] = 0;  // before reading the row: a later mark brings it back next scan
       const bool driven = prepareRow(r);
-      gLines[r] = driven;
+      // A row driven in the last scan is scanned once more after its last pixel settles: that scan
+      // writes it neutral. Otherwise, once the picture stopped changing, its pixels held the last
+      // drive voltage until something else in the game moved.
+      const bool settled = gSettling[r] != 0;
+      gLines[r] = driven || settled;
       gSettling[r] = driven ? 1 : 0;
-      any = any || driven;
+      any = any || driven || settled;
     }
     gPrepareUs.fetch_add(static_cast<uint64_t>(esp_timer_get_time() - started));
     if (!any) {
+      if (gPowered && esp_timer_get_time() - idleSince >= kPowerHoldUs) powerOff();
       xSemaphoreTake(gWake, pdMS_TO_TICKS(20));  // nothing to drive: wait for the game
       continue;
     }
+    powerOn();
     epd_draw_base(epd_full_screen(), gFrame, epd_full_screen(),
                   static_cast<enum EpdDrawMode>(MODE_DU | MODE_PACKING_1PPB_DIFFERENCE), 25, gLines, nullptr,
                   &kWaveform, nullptr);
     gScans.fetch_add(1);
+    idleSince = esp_timer_get_time();
     vTaskDelay(pdMS_TO_TICKS(gRestMs.load()));  // the game's share of the CPU; also feeds the idle task
   }
   gTask = nullptr;
@@ -145,7 +173,7 @@ void scanTask(void*) {
 void panelUp() {
   epd_init(&freeink::metalioplus::epdBoard(), &E0470A14_AF, EPD_LUT_64K);
   epd_set_vcom(freeink::metalioplus::DEFAULT_VCOM_MV);
-  epd_poweron();
+  powerOn();
   epd_clear();
 }
 
@@ -185,8 +213,9 @@ void stop() {
   for (int i = 0; i < 100 && gTask; ++i) vTaskDelay(pdMS_TO_TICKS(10));
   // Leave the glass white and settled: after minutes of 1-bit scanning the reader's first full
   // refresh left the whole page greyish until the next one.
+  powerOn();
   epd_clear();
-  epd_poweroff();
+  powerOff();
 }
 
 uint8_t* target() { return gTarget; }
